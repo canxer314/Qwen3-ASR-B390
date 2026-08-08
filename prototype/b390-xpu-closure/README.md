@@ -2,12 +2,12 @@
 
 ## 结论状态
 
-截至 2026-08-08，本机已用合成普通话诊断样本证明以下两条 legacy 模型路径能够在 Intel Arc B390 上运行：
+截至 2026-08-08，本机已证明以下两条 legacy 模型路径能够在 Intel Arc B390 上运行：
 
 1. `Qwen/Qwen3-ASR-0.6B` 的音频编码与文本生成。
 2. `Qwen/Qwen3-ForcedAligner-0.6B` 的音频编码、thinker logits 与中文字符时间戳输出。
 
-这不是“验证 Qwen3-ASR 的 B390 GPU 推理闭环”的最终验收。用户选择的正式输入是 10–30 秒自然普通话录音，并要求附人工参考文本；项目中尚无该样本。当前仅以 Windows 离线 TTS 生成的 WAV 提高原型保真度，不能代表真实录音、噪声、口音或停顿。
+验证分为两层：先用 Windows 离线 TTS 生成的 WAV 做受控诊断，再用一段 38.741 秒、带人工参考文本的自然普通话录音完成正式功能验收。自然录音、联系人信息、逐字稿全文和完整输出均保留在被 Git 忽略的 `.prototype/`，本报告只记录匿名指标与硬件证据。
 
 ## 固定身份
 
@@ -113,18 +113,41 @@ max_memory_reserved=4,024,434,688 B
 
 这些数字包含 profiler 开销，不是性能基准。
 
+## 自然普通话验收
+
+私有验收样本是一段 38.741 秒的自然普通话录音，附人工参考文本。输入文件、参考文本、转写全文和 profiler trace 均保留在被 Git 忽略的 `.prototype/`；公开仓库不记录联系人姓名或通话内容。
+
+ASR 验收结果：
+
+- 参考文本与 ASR 输出经去标点、去空白、Latin 小写规范化后均为 114 字符。
+- Levenshtein 编辑距离为 10，字符错误率为 **8.77%**。
+- 主要错误类型为同音专名、代词和语气词；另有一处删除和一处儿化插入。
+- 参数与 buffers 仅位于 `xpu:0`。
+- profiler 捕获 `qwen3_asr_audio_encoder`、`qwen3_asr_text_decoder` 及 convolution、attention、GEMM 和生成相关 XPU 事件。
+- `PYTORCH_DEBUG_XPU_FALLBACK=1` 未报告 fallback。
+- profiler 推理 59.298 秒；峰值分配 3,821,100,032 B、峰值保留 4,227,858,432 B。数字包含 profiler 开销，不是性能基准。
+
+ForcedAligner 验收结果：
+
+- 以本次 ASR 实际文本为对齐输入，输出 111 个结构化时间戳单位，覆盖 0.88–36.80 秒。
+- 参数与 buffers 仅位于 `xpu:0`。
+- profiler 捕获 `qwen3_aligner_audio_encoder`、`qwen3_aligner_thinker` 及 convolution、attention、GEMM、GELU、layer norm 等 XPU 事件。
+- `PYTORCH_DEBUG_XPU_FALLBACK=1` 未报告 fallback。
+- profiler 推理 4.972 秒；峰值分配 4,363,491,840 B、峰值保留 4,699,717,632 B。数字包含 profiler 开销，不是性能基准。
+
+因此，自然普通话录音的 ASR 与 ForcedAligner 已按分层验收规则同时形成 B390 GPU 闭环。功能输出正确性、硬件执行和时间戳能力均已取得独立证据。
+
 ## CPU 边界
 
-“存在 CPU activity”不等同于关键模型 CPU fallback。本原型允许 CPU 执行文件解码、重采样、processor/tokenizer 控制流、generation 控制流，以及最终 timestamp token 到 NumPy 的后处理。硬件闭环要求关键模型计算具有 XPU device events，且 fallback 诊断没有报告关键模型算子回退；当前合成诊断满足此条件。
+“存在 CPU activity”不等同于关键模型 CPU fallback。本原型允许 CPU 执行文件解码、重采样、processor/tokenizer 控制流、generation 控制流，以及最终 timestamp token 到 NumPy 的后处理。硬件闭环要求关键模型计算具有 XPU device events，且 fallback 诊断没有报告关键模型算子回退；合成诊断与自然录音验收均满足此条件。
 
 ## 尚未通过
 
-1. **自然普通话验收：**尚未放入 10–30 秒、用户有权处理、附人工参考文本的自然录音。合成样本不能替代。
-2. **严格网络审计：**运行时设置了 Hugging Face/Transformers 离线开关并只使用本地模型和本地音频，但没有执行系统级网络封锁、抓包或等价审计，因此不能称端到端离线认证。
-3. **wheel 文件哈希：**实际包版本已固定，但原始 wheel 文件 SHA-256 尚未归档。
-4. **可共享 trace：**大型 profiler trace 保留在本地 `.prototype/evidence/`，不进入 Git；提交前应从自然录音验收生成精简证据摘要，原始 trace 可另作受控附件。
-5. **ASR 与 aligner 共驻：**两条路径分别在独立进程验证；未测试同时持有两套 FP32 模型的峰值内存。
-6. **输入覆盖：**尚未验证 MP3/M4A/AAC/FLAC、180 秒时间戳边界、长音频切分或多样口音/噪声。
+1. **严格网络审计：**运行时设置了 Hugging Face/Transformers 离线开关并只使用本地模型和本地音频，但没有执行系统级网络封锁、抓包或等价审计，因此不能称端到端离线认证。
+2. **wheel 文件哈希：**实际包版本已固定，但原始 wheel 文件 SHA-256 尚未归档。
+3. **可共享 trace：**大型 profiler trace 保留在本地 `.prototype/evidence/`，不进入 Git；本报告保留匿名指标，原始 trace 只作受控本地证据。
+4. **ASR 与 aligner 共驻：**两条路径分别在独立进程验证；未测试同时持有两套 FP32 模型的峰值内存。
+5. **输入覆盖：**M4A/AAC 已通过先转 16 kHz WAV 的路径完成验收；尚未验证 MP3、FLAC、180 秒时间戳边界、长音频切分或多样口音/噪声。
 
 ## 正式自然录音验收命令
 
