@@ -38,7 +38,7 @@
 
 **版本边界。**`qwen-asr` 0.0.6 的固定源码（Qwen commit `7c6daf77a2421100f5fb066495372c00129d39ff`）pin `transformers==4.57.6`，且为自带/注册的 custom classes 路线 [E9]；原生 `-hf` checkpoint 要求 `transformers>=5.13.0` [E10]。两条路线不是可随意混装的同一环境。PyTorch 2.11 官方 XPU 入门页以同一 XPU index 安装 `torch`、`torchvision`、`torchaudio`，故 **torch 2.11 / torchvision 0.26 / torchaudio 2.11** 可作为研究导出的 matched-wheel 隔离基线候选 [E14]；它不是本报告的最终版本选择，更不是 B390 合格证明，仍须由 POC manifest 固定实际 wheel hash。
 
-**源码推断（固定 Qwen commit）。**Qwen ASR 不是纯文本 `generate()`：需音频预处理与 encoder、ragged attention、`masked_scatter`、Qwen3 GQA/RoPE 的生成/KV cache；ForcedAligner 是 token-classification 加 Python 时间戳解码 [E12][E21]。因此运行时必须分别证明 ASR 与 aligner。Qwen 仅把 FlashAttention 2 写成可选、且 CUDA 取向的 fp16/bf16 优化建议 [E11]；PyTorch 固定提交中的 XPU FA 路径只列 `intel_gpu_pvc`、`intel_gpu_pvc_vg`、`intel_gpu_bmg_g21`、`intel_gpu_bmg_g31` [E5]。**不得假定 B390 有 FA2**，首个正确性 POC 也不得以 FA2 为依赖。
+**源码推断（固定 Qwen commit）。**Qwen ASR 不是纯文本 `generate()`：需音频预处理与 encoder、ragged attention、`masked_scatter`、Qwen3 GQA/RoPE 的生成/KV cache。ForcedAligner 在 legacy 路线中包裹 `Qwen3ASRForConditionalGeneration`，从 thinker logits 取得时间戳 token 并由 Python 解码；`Qwen3ASRForTokenClassification` 是 native `-hf` ForcedAligner 的架构术语，不能移植到 legacy 路线 [E12][E22]。因此运行时必须分别证明 ASR 与 aligner。Qwen 仅把 FlashAttention 2 写成可选、且 CUDA 取向的 fp16/bf16 优化建议 [E11]；PyTorch 固定提交中的 XPU FA 路径只列 `intel_gpu_pvc`、`intel_gpu_pvc_vg`、`intel_gpu_bmg_g21`、`intel_gpu_bmg_g31` [E5]。**不得假定 B390 有 FA2**，首个正确性 POC 也不得以 FA2 为依赖。
 
 ### 2. OpenVINO：有 Qwen3-ASR 专门代码的第二候选
 
@@ -63,9 +63,9 @@ Optimum Intel 2.1.0（PyPI 发布于 2026-08-05）要求 `openvino>=2026.0`、`t
 
 ## 与模型交叉的最低事实
 
-固定 Qwen commit `7c6daf77…` 的 legacy wrapper 以 `AutoModel`/`AutoProcessor` 后执行 `.generate()`；请求 `return_time_stamps=True` 时必须有 ForcedAligner，否则报错 [E11]。ForcedAligner 的 `.align(audio, text, language)` 是单独模型调用，返回 `text`、`start_time`、`end_time` [E12]。固定模型 revision 应随 POC 记录而不是使用浮动 `main`：ASR legacy 0.6B `5eb144179a02acc5e5ba31e748d22b0cf3e303b0`、1.7B `7278e1e70fe206f11671096ffdd38061171dd6e5`、aligner `c7cbfc2048c462b0d63a45797104fc9db3ad62b7`；对应 `-hf` 为 `7f1569a48a89f3e3f4dc3a5c9d28bddd903bc76c`、`bcd2b5b7f32b480ab5790554cfa8347f246a14f3`、`c07281df297b9905d24a508279258cccf987a064` [E10][E11][E12]。
+固定 Qwen commit `7c6daf77…` 的 legacy wrapper 以 `AutoModel`/`AutoProcessor` 后执行 `.generate()`；请求 `return_time_stamps=True` 时必须有 ForcedAligner，否则报错 [E11]。ForcedAligner 的 `.align(audio, text, language)` 是单独模型调用，返回 `text`、`start_time`、`end_time` [E12]。固定模型应以 `repo_id@revision` 记录而不是使用浮动 `main`：legacy 为 `Qwen/Qwen3-ASR-0.6B@5eb144179a02acc5e5ba31e748d22b0cf3e303b0`、`Qwen/Qwen3-ASR-1.7B@7278e1e70fe206f11671096ffdd38061171dd6e5`、`Qwen/Qwen3-ForcedAligner-0.6B@c7cbfc2048c462b0d63a45797104fc9db3ad62b7`；对应 native `-hf` 为 `Qwen/Qwen3-ASR-0.6B-hf@7f1569a48a89f3e3f4dc3a5c9d28bddd903bc76c`、`Qwen/Qwen3-ASR-1.7B-hf@bcd2b5b7f32b480ab5790554cfa8347f246a14f3`、`Qwen/Qwen3-ForcedAligner-0.6B-hf@c07281df297b9905d24a508279258cccf987a064` [E13]。
 
-允许把**文件解码、重采样和必要的文本/时间戳后处理**有边界地放在 CPU，并记录它们；不允许以关键模型算子（audio encoder、attention/decoder、aligner classifier）CPU 回退来宣称 “B390 GPU 推理”。
+允许把**文件解码、重采样和必要的文本/时间戳后处理**有边界地放在 CPU，并记录它们；不允许以关键模型算子（audio encoder、attention/decoder、legacy aligner 的 Qwen3ASR conditional-generation / thinker-logits 路径）CPU 回退来宣称 “B390 GPU 推理”。
 
 ## 给 issue “验证 Qwen3-ASR 的 B390 GPU 推理闭环” 的阶段矩阵
 
@@ -76,7 +76,7 @@ Optimum Intel 2.1.0（PyPI 发布于 2026-08-05）要求 `openvino>=2026.0`、`t
 | P0：身份与离线前提 | 记录 Windows build、`8086:B080`、驱动、runtime/wheel 与模型 revision/hash；预取资产后隔离网络。 | 不推理。 | 完整可重现 manifest；无网络期尚未宣称离线成功。 | 缺任一 hash/identity 时停止结论。 |
 | P1：XPU 最小模型 | 上游 PyTorch XPU 在 B390 枚举并执行小张量。 | FP32，小算子。 | XPU device name/架构、张量 device 与可复现输出。 | 只说明 runtime 可见；不可升格为模型成功。 |
 | P2：首选 ASR | legacy `qwen-asr` 0.0.6 + fixed legacy ASR 0.6B；FP32，禁用/不依赖 FA2。 | 固定短中文本地音频；CPU 仅可做有记录的 decode/pre/post。 | ASR encoder、decoder/generate 关键路径在 XPU；有文字输出；无关键 fallback。 | OpenVINO ASR POC（P4），而非 DirectML/WSL。 |
-| P3：首选时间戳 | 同一固定音频/ASR 文本加载 legacy ForcedAligner。 | 先短音频，再边界样本。 | aligner classifier 在 XPU 且输出每项 `text/start_time/end_time`。 | 标记“ASR GPU 成功、时间戳未覆盖”；不得把文本当时间戳。 |
+| P3：首选时间戳 | 同一固定音频/ASR 文本加载 legacy ForcedAligner。 | 先短音频，再边界样本。 | legacy aligner 的 Qwen3ASR conditional-generation / thinker-logits 路径在 XPU，且输出每项 `text/start_time/end_time`。 | 标记“ASR GPU 成功、时间戳未覆盖”；不得把文本当时间戳。 |
 | P4：第二 ASR | OV Runtime 2026.3.0 GPU + Optimum Intel 2.1.0，对 legacy Qwen3-ASR。先 FP32。 | 同 P2 的固定音频。 | Qwen3-ASR 导出/加载、GPU compile、`EXECUTION_DEVICES` 与 per-op 执行证据、文字输出。 | CPU baseline 仅作诊断；若失败，结论为第二候选未证实。 |
 | P5：OV 性能/精度 | 仅在 P4 正确性通过后 FP16 GPU。 | 相同样本集。 | 与 FP32 的文本/错误回归、性能/内存证据。 | 保持 FP32；INT8 要单独校准和回归，不主张 INT4。 |
 | P6：离线验收 | 两个已证明的模型路径各一次。 | 本地模型、wheel、音频与 decoder 资源；无外部 URL。 | 网络封锁/抓包或等价审计显示推理期间无外连，并完成文字（以及若覆盖则时间戳）输出。 | 只能称“资产已预取”，不能称端到端离线认证。 |
@@ -85,7 +85,7 @@ Optimum Intel 2.1.0（PyPI 发布于 2026-08-05）要求 `openvino>=2026.0`、`t
 
 1. **可复现身份：**包版本、wheel 文件 hash、Python、Qwen commit/revision、模型文件 hash、dtype、attention 后端、输入音频 hash；Windows build、PCI ID、驱动和 `FULL_DEVICE_NAME`/XPU device identity 一并保存。
 2. **PyTorch XPU：**模型参数/关键输入的 device 记录；不开启关键 fallback 的结果；再以 `PYTORCH_DEBUG_XPU_FALLBACK=1` 进行 fallback 诊断并保存 stderr，记录不支持算子与 CPU 回退；提供同时含 CPU 与 XPU activity 的 `torch.profiler` trace，能把 audio encoder、生成/attention、aligner（若验）定位到实际执行。`torch.xpu.is_available()`、设备管理器或 DirectX 枚举输出都不够。
-3. **OpenVINO：**保存 `Core.available_devices`、`FULL_DEVICE_NAME`、compiled model 的 `EXECUTION_DEVICES`；开启 `PERF_COUNT`/`get_profiling_info` 的逐算子计数，或 `benchmark_app` detailed counters [E20]。若 execution device 为 CPU、AUTO/HETERO 混合却无逐算子归因，不能宣称全模型 GPU。
+3. **OpenVINO：**保存 `Core.available_devices`、`FULL_DEVICE_NAME`、compiled model 的 `EXECUTION_DEVICES`；开启 `ov::enable_profiling`（属性键为 `PERF_COUNT`），并对实际 `InferRequest` 调用 `get_profiling_info()` 取得逐层性能资料 [E20]。若 execution device 为 CPU、AUTO/HETERO 混合却无逐算子归因，不能宣称全模型 GPU。
 4. **资源交叉验证：**运行中 GPU 专用内存/engine/利用率的系统遥测与 runtime 证据时间对齐；系统计数器只能佐证，不能替代 XPU/OV per-op 证据。
 5. **功能输出：**固定中文样本产生可检查的 ASR 文本；若宣称 timestamps，必须保留 aligner 项目的 `text/start_time/end_time`。文本正确不补偿设备执行证据，设备执行也不补偿功能输出。
 6. **离线：**预取 wheel、模型、tokenizer/processor 和音频 decoder 资源后，受控无网络重跑的审计证据。所有路径目前只可称为“预取后待工程验证的离线候选”；没有官方端到端离线认证可援引。
@@ -112,12 +112,13 @@ Optimum Intel 2.1.0（PyPI 发布于 2026-08-05）要求 `openvino>=2026.0`、`t
 | E10 | [Qwen3-ASR 1.7B-hf card @ `bcd2b5b`](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf/blob/bcd2b5b7f32b480ab5790554cfa8347f246a14f3/README.md) | native `-hf` Transformers >=5.13.0。 |
 | E11 | [Qwen ASR wrapper @ `7c6daf77`](https://github.com/QwenLM/Qwen3-ASR/blob/7c6daf77a2421100f5fb066495372c00129d39ff/qwen_asr/inference/qwen3_asr.py)；[README](https://github.com/QwenLM/Qwen3-ASR/blob/7c6daf77a2421100f5fb066495372c00129d39ff/README.md) | ASR/aligner 分离、生成、FA2 可选/CUDA 指向说明。 |
 | E12 | [Qwen ForcedAligner wrapper @ `7c6daf77`](https://github.com/QwenLM/Qwen3-ASR/blob/7c6daf77a2421100f5fb066495372c00129d39ff/qwen_asr/inference/qwen3_forced_aligner.py) | `align`、token classification 输出及 Python 时间戳解码。 |
-| E13 | [Qwen3-ASR HF revision index (legacy 1.7B)](https://huggingface.co/api/models/Qwen/Qwen3-ASR-1.7B/revision/7278e1e70fe206f11671096ffdd38061171dd6e5?blobs=true) | 固定 checkpoint 文件快照；其他 revision 见正文。 |
+| E13 | HF revision APIs：[legacy ASR 0.6B](https://huggingface.co/api/models/Qwen/Qwen3-ASR-0.6B/revision/5eb144179a02acc5e5ba31e748d22b0cf3e303b0?blobs=true)、[legacy ASR 1.7B](https://huggingface.co/api/models/Qwen/Qwen3-ASR-1.7B/revision/7278e1e70fe206f11671096ffdd38061171dd6e5?blobs=true)、[legacy ForcedAligner](https://huggingface.co/api/models/Qwen/Qwen3-ForcedAligner-0.6B/revision/c7cbfc2048c462b0d63a45797104fc9db3ad62b7?blobs=true)、[native ASR 0.6B-hf](https://huggingface.co/api/models/Qwen/Qwen3-ASR-0.6B-hf/revision/7f1569a48a89f3e3f4dc3a5c9d28bddd903bc76c?blobs=true)、[native ASR 1.7B-hf](https://huggingface.co/api/models/Qwen/Qwen3-ASR-1.7B-hf/revision/bcd2b5b7f32b480ab5790554cfa8347f246a14f3?blobs=true)、[native ForcedAligner-hf](https://huggingface.co/api/models/Qwen/Qwen3-ForcedAligner-0.6B-hf/revision/c07281df297b9905d24a508279258cccf987a064?blobs=true) | 六个固定 checkpoint 的 `repo_id@revision` 与文件快照。 |
 | E14 | [PyTorch 2.11 Getting Started on Intel GPU](https://docs.pytorch.org/docs/2.11/notes/get_start_xpu.html) | 同一 XPU index 的 torch/vision/audio 安装基线；仅作研究候选，最终版本仍须由 POC manifest 固定。 |
 | E15 | [OpenVINO GenAI documentation](https://docs.openvino.ai/2026/openvino-workflow-generative/inference-with-genai.html) | GenAI 的模型类别/示例边界；未列 Qwen3-ASR/ForcedAligner。 |
 | E16 | [Microsoft: PyTorch with DirectML](https://learn.microsoft.com/en-us/windows/ai/directml/pytorch-windows) | PyTorch 2.3.1 上限与 PrivateUse1 入口。 |
 | E17 | [ONNX Runtime DirectML EP](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html) | DirectML EP 的 ONNX Runtime/ONNX 图前提。 |
 | E18 | [ONNX Runtime OpenVINO EP](https://onnxruntime.ai/docs/execution-providers/OpenVINO-ExecutionProvider.html) | OpenVINO EP 的 ONNX Runtime/ONNX 图前提。 |
 | E19 | [vLLM GPU installation](https://docs.vllm.ai/en/latest/getting_started/installation/gpu/) | Linux 要求、Windows 经 WSL 与 Intel XPU 条目。 |
-| E20 | [OpenVINO Benchmark Tool](https://docs.openvino.ai/2026/openvino-workflow/running-inference/optimize-inference/benchmark-tool.html) | detailed performance counters / profiling 观测路径。 |
+| E20 | [OpenVINO 2026.3.0 profiling property](https://raw.githubusercontent.com/openvinotoolkit/openvino/2026.3.0/src/inference/include/openvino/runtime/properties.hpp)；[InferRequest profiling API](https://raw.githubusercontent.com/openvinotoolkit/openvino/2026.3.0/src/inference/include/openvino/runtime/infer_request.hpp) | `ov::enable_profiling` / `PERF_COUNT` 与逐层 `get_profiling_info()` 观测路径。 |
 | E21 | [Qwen3-ASR model implementation @ `7c6daf77`](https://github.com/QwenLM/Qwen3-ASR/blob/7c6daf77a2421100f5fb066495372c00129d39ff/qwen_asr/core/transformers_backend/modeling_qwen3_asr.py) | 固定源码中 audio encoder、attention、`masked_scatter`、GQA/RoPE 与 generation/cache 的实现依据。 |
+| E22 | [Native ForcedAligner config @ `c07281d`](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B-hf/blob/c07281df297b9905d24a508279258cccf987a064/config.json)；[native model card](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B-hf/blob/c07281df297b9905d24a508279258cccf987a064/README.md) | native `Qwen3ASRForTokenClassification` 与 legacy aligner 路径的架构边界。 |
