@@ -19,3 +19,11 @@ Transcription that performs no network access and uploads no audio after models,
 ## Reproducible CLI
 
 A command-line interface whose runtime, model assets, dependencies, invocation, outputs, and hardware checks are specified sufficiently for the same Windows machine class to reproduce the transcription behavior.
+
+## Diagnostic sample
+
+A controlled audio input used to exercise and observe a transcription path during prototyping. A diagnostic sample can reveal compatibility failures but cannot establish acceptance for real recordings.
+
+## Acceptance sample
+
+A natural Mandarin recording that the user is authorized to process, paired with a human reference transcript and a recorded file identity. It is the input used to judge transcription behavior for this effort; synthetic speech is not an acceptance sample.
