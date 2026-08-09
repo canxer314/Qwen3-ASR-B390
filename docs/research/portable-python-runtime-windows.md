@@ -1,130 +1,175 @@
-# Portable Windows Python Runtime: recommendation
+# Portable Windows Python runtime — 3.12.13 availability and packaging decision
 
-**Decision.** For a copied-as-a-unit, zero-install Windows 11 x64 application, ship the
-**official CPython 3.12.13 embeddable ZIP**, a deliberately staged dependency tree, model
-assets, native-DLL directories, and license notices beneath one read-only application root.
-Build and test that tree on an equivalent B390 host, then copy the completed tree unchanged.
-Do **not** ship a copied virtual environment, do not invoke `pip` in the delivered runtime,
-and invoke the application with the runtime-relative `python.exe` rather than a generated
-console-script executable.
+## Decision: the requested **official prebuilt** runtime does not exist
 
-This is the CPython distribution specifically intended for embedding in another application.
-It is a minimal ZIP, includes the interpreter and standard library, and excludes `pip`,
-Tcl/Tk, documentation, and the Microsoft C runtime. CPython says that third-party packages
-should be installed by the application installer alongside it and that ordinary `pip`
-dependency management is unsupported for this distribution. [CPython Windows: embeddable
-package][cpy-embed]
+There is **no official CPython 3.12.13 Windows x64 installer or embeddable ZIP** to package.
+The official 3.12.13 release (3 March 2026) says **“No installers”** and provides only source
+releases. Therefore a release cannot truthfully claim to use an official prebuilt,
+self-contained CPython 3.12.13 runtime, and the usual CPython embeddable-ZIP recommendation
+is unavailable at this exact patch version. [CPython 3.12.13 release][cpy-release]
 
-## Recommended layout and operating rules
+For the stated zero-install, no-admin, immutable-directory and copied-as-a-unit constraints,
+choose one of these explicit product decisions:
+
+1. **Keep the exact 3.12.13 requirement:** produce and own a reproducible Windows x64 CPython
+   build from the official 3.12.13 source release on a controlled build machine, then assemble
+   and test the complete private runtime. This is a vendor-built CPython binary, not an
+   official prebuilt CPython package. It needs a documented build provenance, toolchain lock,
+   artifact hashes, a license review, and equivalent-B390-host acceptance before it can be
+   called reliable.
+2. **Keep the official-prebuilt-runtime requirement:** change the Python patch version to one
+   for which python.org publishes the required Windows artifact, then use its embeddable
+   package plus staged dependencies as described below. Do not silently substitute a different
+   patch version.
+3. **Use a third-party binary runtime:** only after a separate supplier/trust, security,
+   compatibility, and redistribution review. It is not an official CPython artifact and is
+   outside the evidence established here.
+
+A copied full CPython installation/venv does **not** solve the 3.12.13 availability gap and is
+not the recommended portable format.
+
+## If a private 3.12.13 build is approved: assembly model
+
+Ship a single read-only application directory built on a disposable build host:
 
 ```text
-AppRoot/                         # read-only after assembly
-  python/                        # CPython 3.12.13 embeddable package
-    python.exe
-    python312._pth
-    Lib/site-packages/           # fully staged, hash-verified wheels
-  app/                           # application code and launcher
-  models/                        # already-downloaded, immutable model assets
-  licenses/                      # CPython + all shipped-component notices
+AppRoot/                         # immutable at runtime; copied as one unit
+  python/                        # vendor-built CPython 3.12.13 x64
+  app/                           # relative launcher and application code
+  packages/                      # fully staged, hash-verified dependency closure
+  models/                        # pre-downloaded model assets
+  licenses/                      # CPython and every included artifact notice
+  manifest/                      # build provenance, wheel and file SHA-256 inventory
 ```
 
-* Make `python312._pth` an explicit allow-list: include the standard-library ZIP, the
-  application/package directories, and `import site` if `site-packages` and its `.pth`
-  processing are needed. A `._pth` beside the executable ignores registry and environment
-  paths and does not import `site` unless that line is present; this is the documented way to
-  prevent a host Python from taking precedence. [CPython Windows: finding modules][cpy-path]
-* Resolve, download, hash-check, install/stage, and smoke-test the exact tree only on a
-  disposable **build** host. The delivered B390 host only executes its relative launcher; it
-  neither downloads nor writes into `AppRoot`. Keep mutable logs, temporary files, and any
-  optional cache outside that root (or disable cache writes).
-* Ship the verified Windows artifacts, not source distributions: the official PyTorch XPU
-  index contains `torch-2.11.0+xpu-cp312-cp312-win_amd64.whl`; PyAV 18.0.0 supplies
-  `av-18.0.0-cp311-abi3-win_amd64.whl` (usable by CPython 3.12 via `abi3`); Transformers
-  4.57.6 is `py3-none-any`; and qwen-asr 0.0.6 declares Python `>=3.9` and Apache-2.0.
-  Freeze the *complete resolved closure*, including compatible torchvision/torchaudio and
-  transitive dependencies, rather than treating these four names as the closure.
-  [PyTorch XPU wheel index][torch-index] [PyAV 18 release][av-pypi]
-  [Transformers 4.57.6 release][transformers-pypi] [qwen-asr 0.0.6 release][qwen-pypi]
-* Put every directory that contains DLL dependencies of `.pyd` extensions on the process DLL
-  search path before importing the extension. Prefer the documented
-  `os.add_dll_directory()` mechanism over relying on host `PATH`; it changes the DLL search
-  path for the process and is needed for dependencies of extension modules on Windows.
-  Keep CPython's required Microsoft C runtime app-local or make it an explicit prerequisite:
-  CPython says the embeddable ZIP does not supply it. Test imports and a real XPU inference
-  with the copied tree on the target driver/B390 combination. [Python `os` DLL loading][os-dll]
-  [CPython Windows: embeddable package][cpy-embed] [PyTorch XPU setup][torch-xpu]
+The final B390 host executes only the runtime-relative launcher and never installs, downloads,
+updates, or writes under `AppRoot`. Put logs, temporary files, and any unavoidable caches in a
+separate user-writable location; disable or redirect cache creation before release.
 
-## Reproducible, offline assembly
+For a CPython version that has an official embeddable package, CPython documents it as a
+minimal environment intended to be embedded in another application. It excludes `pip` and the
+Microsoft C runtime; CPython says ordinary pip dependency management is unsupported there and
+that third-party packages should be installed alongside it by the application installer.
+That model remains the appropriate *layout pattern* for a vendor-built 3.12.13 runtime, but it
+is not evidence that python.org supplied a 3.12.13 embed ZIP. [CPython Windows: embeddable
+package][cpy-embed]
 
-Use a lock/requirements file that pins every resolved distribution and records SHA-256 for
-each allowed wheel. On the build host, save those wheels into a wheelhouse, then install/stage
-using only that local wheelhouse. Pip documents `--no-index` as ignoring package indexes and
-looking only at `--find-links` locations; a local directory is valid for `--find-links`.
-Pip's `--require-hashes` mode requires hashes for every requirement/dependency, requires
-version pins (or URLs/paths), and is intended to be paired with `--only-binary :all:` when
-source builds are prohibited. Retain the lock file, wheelhouse manifest (filename, URL,
-SHA-256), and an assembly manifest in the release evidence. [pip install options][pip-install]
-[pip secure installs][pip-hashes]
+Control interpreter imports explicitly. A `._pth` file beside the executable ignores registry
+and environment paths and disables `site` unless it has an `import site` line; list only the
+standard-library, application, and staged-package directories required by the release. This
+prevents a system Python from winning import resolution. [CPython Windows: finding modules][cpy-path]
 
-PyTorch's official XPU instructions use `https://download.pytorch.org/whl/xpu` and require
-an Intel GPU driver; the supported Windows client-GPU list includes Arc B-Series. Acquire the
-exact XPU wheel and all other wheels during the allowed online assembly phase; do not let the
-final offline install resolve against an index. [PyTorch XPU setup][torch-xpu]
+## Native code and B390 closure
 
-## Options compared
+Freeze the **complete** resolved closure, not only the four named projects. The official XPU
+wheel index contains `torch-2.11.0+xpu-cp312-cp312-win_amd64.whl`; PyTorch's prior-version
+instructions pair it with `torchvision==0.26.0` and `torchaudio==2.11.0` from that XPU index.
+PyAV 18.0.0 provides `av-18.0.0-cp311-abi3-win_amd64.whl`; its use on 3.12 depends on its
+`abi3`/limited-API compatibility rather than a cp312-specific wheel. Transformers 4.57.6 is
+`py3-none-any`. qwen-asr 0.0.6 pins Transformers 4.57.6 but has multiple unpinned runtime
+dependencies (including nagisa, soynlp, qwen-omni-utils, librosa, soundfile, sox, gradio,
+flask, and pytz) and does not itself pin the requested Torch/PyAV versions. Resolve, stage,
+and validate every transitive/native dependency together.
+[PyTorch XPU index][torch-index] [PyTorch XPU setup][torch-xpu] [PyAV 18.0.0][av-pypi]
+[CPython Stable ABI][stable-abi] [Transformers 4.57.6][transformers-pypi]
+[qwen-asr 0.0.6 metadata][qwen-pypi]
 
-| Option | Assessment under these constraints |
+Before importing any extension module, make each controlled directory containing its dependent
+DLLs available to the process. Since Python 3.8 the Windows loader no longer searches an
+extension module's own directory for dependencies; Python documents `os.add_dll_directory()`
+for its controlled DLL search path. Do not rely on host `PATH` or the current directory.
+Also supply CPython's required Microsoft C runtime app-locally or make it an explicit
+prerequisite: the embeddable distribution does not include it. Comply with Microsoft's Visual
+Studio redistribution terms if shipping that runtime. Perform import and actual XPU inference
+acceptance on the copied runtime, with the target Intel driver and B390, rather than inferring
+correctness from successful installation. [Python DLL loading][os-dll]
+[CPython Windows: embeddable package][cpy-embed] [Microsoft VC++ Redistributable][vc-redist]
+[PyTorch XPU setup][torch-xpu]
+
+## Offline, hash-verified staging
+
+Resolve and acquire artifacts only in the allowed online build phase. Use `pip download` to
+resolve the intended Windows `cp312`/`win_amd64` closure into a retained wheelhouse; its
+target-platform, Python-version and ABI selectors support this, while cross-target downloading
+requires `--only-binary=:all:` or `--no-deps`. [pip download][pip-download] Record every allowed wheel's filename, source
+URL and SHA-256 in a fully pinned lock/requirements file, then build/stage using only that
+local wheelhouse:
+
+* `--no-index` ignores package indexes and considers only `--find-links` locations; a local
+  directory is a supported `--find-links` source. [pip install options][pip-install]
+* `--require-hashes` requires hashes for all requirements and dependencies and pinned versions
+  (or URL/path requirements). Pair it with `--only-binary :all:` when source builds are
+  prohibited. [pip secure installs][pip-hashes]
+
+The shipped runtime contains no `pip` installation/update path. PyTorch's XPU guide directs
+binary installations to `https://download.pytorch.org/whl/xpu`, requires an Intel GPU driver,
+and lists Windows 11 support for Intel client GPUs including Arc B-Series; acquire the exact
+artifact during assembly, never from the final offline host. [PyTorch XPU setup][torch-xpu]
+
+## Comparison
+
+| Approach | Fit for this request |
 |---|---|
-| **Embeddable CPython + staged packages (recommended)** | CPython's intended application-bundling form; no pip or host path/registry dependency when `._pth` is controlled. Requires deliberate staging, an app-local Microsoft C runtime/prerequisite, DLL-path handling, and a target-host XPU smoke test. |
-| **Full private CPython install copied with a venv** | Reject. CPython explicitly says virtual environments are not movable/copyable. Installed scripts point at the environment interpreter with absolute paths, so copying to a different root invalidates them. Recreate a venv at its final path only when installation/mutation is allowed—which it is not here. [CPython `venv`][venv] |
-| **Full private CPython directory without a venv** | Less suitable. It can be kept private, but CPython documents the embeddable package—not a copied regular installation—as the application embedding distribution. It adds installer/launcher and path-state surface area without solving native-DLL closure. Use only if a required dependency demonstrably cannot run from the embedded layout, and then ship a fixed assembled directory and prohibit generated script entry points. |
-| **Frozen/one-directory application tool** | A reasonable fallback only after it proves the full PyTorch/XPU/PyAV DLL closure on B390. Prefer an *onedir* output, not a self-extracting one-file build: it is easier to audit, preserve notices, make read-only, and copy intact. This is an additional packager layer rather than the CPython-documented embeddable route, so it needs its own first-party license and compatibility review. |
-| **NuGet/Store/installer/Conda-style runtime** | Do not use for this requirement: those approaches introduce an install/package-manager contract (and often a writable environment) rather than a fixed portable application directory. CPython describes its NuGet packages as reduced environments intended for CI/build systems, not an end-user portable runtime. [CPython Windows: NuGet][cpy-nuget] |
+| **Official 3.12.13 embeddable package + staged packages** | **Unavailable.** python.org published no 3.12.13 Windows binary/embeddable artifact. |
+| **Vendor-built CPython 3.12.13 + staged packages** | Only route preserving both exact 3.12.13 and a portable no-install directory. Treat it as a controlled internal binary build: provenance, hashes, DLL closure, B390 inference test and license inventory are release gates. |
+| **Full private CPython install plus copied venv** | Reject. CPython says venvs are not movable/copyable; their installed scripts have absolute interpreter paths and environments are inherently non-portable. Re-creating at the destination would violate the immutable/no-install constraint. [CPython `venv`][venv] |
+| **Full private CPython directory without venv** | Not an official 3.12.13 binary solution; it still requires the vendor build above and adds path/launcher surface. Do not use generated console-script entry points; launch the private interpreter relatively. |
+| **Full CPython installer at the endpoint** | Trustworthy installed-runtime alternative—the documented full installer includes the standard library and pip—but it is neither a zero-install deployment nor a portable copied artifact. [CPython full installer][cpy-full] |
+| **Conda plus `conda-pack`** | A credible alternative if a separately validated Windows x64 closure is available. It packages an environment for deployment, but is OS-specific and `conda-unpack` performs prefix cleanup after extraction; the environment cannot then be relocated again. This conflicts with arbitrary later copying, so validate the exact deployment path and all license/supply-chain implications. [conda-pack caveats][conda-pack] |
+| **Frozen one-directory package** | A possible additional packaging layer over the vendor-built runtime, but it does not create an official 3.12.13 binary. Accept only after it demonstrates complete PyTorch/XPU/PyAV DLL closure and B390 inference. Avoid self-extracting one-file forms where immutable/no-write operational behavior matters. |
+| **NuGet/Store/installer/package-manager runtime** | Do not use for the fixed copied-directory goal. CPython describes its NuGet packages as reduced environments for CI/build systems, not a portable end-user runtime. [CPython Windows: NuGet][cpy-nuget] |
 
-## License and redistribution release gate
+## Redistribution release gate
 
-Place an immutable `licenses/` directory in the copied unit and include, at minimum:
+Include an immutable `licenses/` directory in the copied unit.
 
-1. CPython's supplied `LICENSE.txt`/PSF License and copyright notice. The PSF license permits
-   binary redistribution only when the license agreement and PSF copyright notice are retained;
-   a modified CPython derivative also needs a summary of changes. Preserve the included
-   third-party notices as applicable. [CPython licenses][cpy-license]
-2. The license/notice material shipped in **every selected wheel** (including
-   `*.dist-info/licenses/`, `LICENSE*`, `NOTICE*`, and bundled native-library notices), plus
-   the license for any added app-local Microsoft runtime. Do not discard this metadata when
-   staging. Specifically account for qwen-asr's Apache-2.0, Transformers' Apache-2.0, PyAV's
-   BSD-3-Clause, PyTorch and their transitive/native components; determine the exact text from
-   the archived artifacts selected by the lock, not package-name assumptions.
-3. A release inventory tying each artifact filename/version/SHA-256 to its license/notice
-   file(s), and the applicable FFmpeg/native-code notices delivered within the PyAV artifact.
-   If an artifact carries copyleft or attribution conditions, satisfy those exact artifact
-   terms before release.
+1. Preserve CPython's PSF License and copyright notice. Binary redistribution is permitted
+   only if the PSF license agreement and copyright notice are retained; a CPython derivative
+   must also include a brief summary of changes. Preserve applicable bundled third-party
+   notices and do not imply PSF endorsement. [CPython license][cpy-license]
+2. Preserve the license/notice material in every selected wheel and native bundle, including
+   `*.dist-info/licenses/`, `LICENSE*`, `NOTICE*`, and native-library notices. For Apache-2.0
+   components, preserve the license, applicable attribution notices, modified-file notices and
+   upstream `NOTICE` contents where present. Account from the exact archived artifacts for
+   qwen-asr and Transformers (Apache-2.0), PyAV (BSD-3-Clause), PyTorch (its BSD-3 binary
+   redistribution notice/conditions/disclaimer), every PyTorch transitive component, and
+   FFmpeg/native code carried by the selected PyAV artifact. PyAV's BSD label alone does not
+   settle FFmpeg's obligations: FFmpeg states that default builds are LGPL-2.1-or-later but
+   GPL-enabled configurations make the whole build GPL. [Apache-2.0 §4][apache-license]
+   [PyTorch license][torch-license] [PyAV installation][pyav-install] [FFmpeg legal][ffmpeg-legal]
+3. Publish an internal release inventory connecting each delivered file/artifact/version/SHA-256
+   to its license/notice. Include the license terms for an added app-local Microsoft runtime.
 
-The application must not claim Python Software Foundation endorsement or use PSF marks as
-product endorsement. [CPython licenses][cpy-license]
+## Sources (official/primary)
 
-## Sources (primary/official)
-
-* [CPython 3.12 Windows — embeddable package][cpy-embed]
-* [CPython 3.12 Windows — module/path discovery][cpy-path]
-* [CPython 3.12 `venv`][venv]
-* [CPython 3.12 `os.add_dll_directory`][os-dll]
-* [CPython license and included component notices][cpy-license]
-* [pip install reference][pip-install] and [pip secure installs][pip-hashes]
-* [PyTorch 2.11 XPU installation][torch-xpu] and [official XPU wheel index][torch-index]
+* [CPython 3.12.13 release — source-only, no installers][cpy-release]
+* [CPython Windows — embeddable package][cpy-embed] and [path discovery][cpy-path]
+* [CPython `venv` portability][venv], [DLL search API][os-dll], and [license][cpy-license]
+* [pip install options][pip-install] and [pip hash-checking mode][pip-hashes]
+* [PyTorch XPU setup][torch-xpu] and [official XPU wheel index][torch-index]
 * [qwen-asr 0.0.6][qwen-pypi], [Transformers 4.57.6][transformers-pypi], and
-  [PyAV 18.0.0][av-pypi] release records
+  [PyAV 18.0.0][av-pypi] releases
 
+[cpy-release]: https://www.python.org/downloads/release/python-31213/
 [cpy-embed]: https://docs.python.org/3.12/using/windows.html#the-embeddable-package
 [cpy-path]: https://docs.python.org/3.12/using/windows.html#finding-modules
 [venv]: https://docs.python.org/3.12/library/venv.html#how-venvs-work
 [os-dll]: https://docs.python.org/3.12/library/os.html#os.add_dll_directory
 [cpy-license]: https://docs.python.org/3/license.html
 [pip-install]: https://pip.pypa.io/en/stable/cli/pip_install/#options
+[pip-download]: https://pip.pypa.io/en/stable/cli/pip_download/
 [pip-hashes]: https://pip.pypa.io/en/stable/topics/secure-installs/#hash-checking-mode
 [torch-xpu]: https://docs.pytorch.org/docs/2.11/notes/get_start_xpu.html
 [torch-index]: https://download.pytorch.org/whl/xpu/torch/
-[qwen-pypi]: https://pypi.org/project/qwen-asr/0.0.6/
+[qwen-pypi]: https://pypi.org/pypi/qwen-asr/0.0.6/json
 [transformers-pypi]: https://pypi.org/project/transformers/4.57.6/
-[av-pypi]: https://pypi.org/project/av/18.0.0/
+[av-pypi]: https://pypi.org/project/av/18.0.0/#files
+[stable-abi]: https://docs.python.org/3.12/c-api/stable.html#c.Py_LIMITED_API
+[vc-redist]: https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170
+[cpy-full]: https://docs.python.org/3.12/using/windows.html#the-full-installer
+[conda-pack]: https://conda.github.io/conda-pack/#caveats
+[apache-license]: https://www.apache.org/licenses/LICENSE-2.0#redistribution
+[torch-license]: https://raw.githubusercontent.com/pytorch/pytorch/main/LICENSE
+[pyav-install]: https://pyav.basswood.io/docs/stable/overview/installation.html
+[ffmpeg-legal]: https://ffmpeg.org/legal.html
 [cpy-nuget]: https://docs.python.org/3.12/using/windows.html#the-nuget-org-packages
