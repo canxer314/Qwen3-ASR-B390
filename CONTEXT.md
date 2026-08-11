@@ -106,7 +106,7 @@ The qualification result for one Candidate bundle identity and recorded Host qua
 
 ## Bundle release
 
-An immutable distribution released from a Candidate bundle after association with a Qualified baseline. Any runtime, dependency, model, Runtime manifest, or qualification-policy change produces a new Candidate bundle that must be re-evaluated before becoming a new Bundle release.
+An immutable distribution of the exact same hash-identified Candidate bundle identity that produced its Qualified baseline in the associated Acceptance run and Acceptance evidence bundle. Any runtime, dependency, model, Runtime manifest, or qualification-policy change produces a new Candidate bundle that must be re-evaluated before becoming a new Bundle release.
 
 ## Fail closed
 
