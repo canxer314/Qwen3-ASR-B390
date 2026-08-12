@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -1435,6 +1436,42 @@ class PrepareCliTests(unittest.TestCase):
 
             self.assertEqual(verified.returncode, 5)
             self.assertIn("archived runtime manifest repeats delivered path", verified.stderr)
+
+    def test_verify_release_accepts_canonical_zip64_offset_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            entry = tmp_path / "entry.exe"
+            entry.write_bytes(b"entry")
+            license_source = tmp_path / "LICENSE.txt"
+            license_source.write_bytes(b"license")
+            lock = tmp_path / "supply-lock.json"
+            write_lock(lock, [supply(entry, "app/entry.exe"), supply(license_source, "licenses/app.txt")])
+            bundle = tmp_path / "sealed"
+            self.assertEqual(run_prepare(lock, tmp_path / "workspace", bundle).returncode, 0)
+            release = tmp_path / "release"
+            self.assertEqual(run_package(bundle, release).returncode, 0)
+            archive_path = release / "qwen3-asr-b390.zip"
+            rewritten = release / "rewritten.zip"
+            with zipfile.ZipFile(archive_path) as source, zipfile.ZipFile(
+                rewritten, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+            ) as destination:
+                for index, source_info in enumerate(source.infolist()):
+                    info = zipfile.ZipInfo(source_info.filename, date_time=(1980, 1, 1, 0, 0, 0))
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.create_system = 0
+                    info.external_attr = 0x20
+                    if index == len(source.infolist()) - 1:
+                        info.create_version = 45
+                        info.extract_version = 45
+                        info.extra = struct.pack("<HHQ", 0x0001, 8, destination.fp.tell())
+                    with destination.open(info, "w", force_zip64=True) as output:
+                        output.write(source.read(source_info))
+            rewritten.replace(archive_path)
+            rewrite_candidate_receipt(release)
+
+            verified = run_verify_release(release)
+
+            self.assertEqual(verified.returncode, 0, verified.stderr)
 
     def test_verify_release_rejects_noncanonical_zip_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

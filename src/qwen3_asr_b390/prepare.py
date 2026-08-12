@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import stat
+import struct
 import sys
 import urllib.error
 import urllib.parse
@@ -1574,10 +1575,17 @@ def _read_zip_json(archive: zipfile.ZipFile, name: str, context: str) -> tuple[d
     return _require_object(value, f"archived {context}"), data
 
 
+def _canonical_zip64_offset_extra(info: zipfile.ZipInfo) -> bytes:
+    return struct.pack("<HHQ", 0x0001, 8, info.header_offset)
+
+
 def _verify_zip_profile(info: zipfile.ZipInfo) -> None:
     if info.is_dir():
         raise AssetError(f"release archive profile forbids directory entry: {info.filename}")
-    if info.comment or info.extra:
+    if info.comment:
+        raise AssetError(f"release archive profile forbids member metadata at {info.filename}")
+    canonical_zip64_extra = _canonical_zip64_offset_extra(info)
+    if info.extra not in (b"", canonical_zip64_extra):
         raise AssetError(f"release archive profile forbids member metadata at {info.filename}")
     if (
         info.date_time != (1980, 1, 1, 0, 0, 0)
