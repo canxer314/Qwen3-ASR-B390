@@ -1,0 +1,5 @@
+Personal local research notice
+
+The application and policy files in this Candidate are assembled for the repository owner's personal local research and study. This notice does not grant permission to redistribute the bundle or its third-party dependencies. Public distribution requires a separate review of project terms and all applicable third-party notices.
+
+The Sealed bundle records the exact source URI, size, and SHA-256 of every delivered application and policy file. Integrity verification is technical evidence, not a license grant.

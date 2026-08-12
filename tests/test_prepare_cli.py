@@ -18,8 +18,9 @@ from typing import Any, Callable
 
 PROJECT_ROOT = Path(__file__).parents[1]
 FORMAL_REQUIRED_PATHS = [
-    "app/qwen3-asr.exe",
+    "app/qwen3-asr.py",
     "supply/candidate-source-spec.json",
+    "supply/python-wheel-member-inventory.json",
     "assets/models/aligner/config.json",
     "assets/models/aligner/model.safetensors",
     "assets/models/asr/config.json",
@@ -118,11 +119,12 @@ def write_lock(
         "vocab.json": b"{}",
     }
     defaults: dict[str, bytes] = {
-        "app/qwen3-asr.exe": b"formal app",
+        "app/qwen3-asr.py": b"formal app",
         **{f"assets/models/asr/{name}": content for name, content in model_files.items()},
         **{f"assets/models/aligner/{name}": content for name, content in model_files.items()},
         "policies/host-qualification.json": b'{"schema_version":"1"}\n',
         "policies/qualified-drivers.json": b'{"schema_version":"1","versions":["32.0.101.8356"]}\n',
+        "supply/python-wheel-member-inventory.json": b'{"schema_version":"test"}\n',
         "supply/candidate-source-spec.json": b'{"schema_version":"1","status":"test"}\n',
     }
     supplied_targets = {
@@ -258,7 +260,7 @@ def locked_file_supply(
     }
 
 
-def write_blocked_formal_lock(path: Path) -> str:
+def write_incomplete_formal_lock(path: Path) -> str:
     source_spec_path = PROJECT_ROOT / "supply" / "candidate-source-spec.json"
     source_spec_bytes = source_spec_path.read_bytes()
     source_spec_hash = sha256(source_spec_bytes)
@@ -307,8 +309,8 @@ def write_blocked_formal_lock(path: Path) -> str:
             supply_id="formal-app",
             identity="formal-app",
             kind="application",
-            source=(path.parent / "does-not-exist" / "qwen3-asr.exe").as_uri(),
-            target="app/qwen3-asr.exe",
+            source=(path.parent / "does-not-exist" / "qwen3-asr.py").as_uri(),
+            target="app/qwen3-asr.py",
             size=1,
             digest="0" * 64,
         ),
@@ -436,11 +438,11 @@ def run_verify_release(release: Path) -> subprocess.CompletedProcess[str]:
 
 
 class PrepareCliTests(unittest.TestCase):
-    def test_formal_prepare_rejects_blocked_source_spec_before_other_downloads(self) -> None:
+    def test_formal_prepare_passes_ready_gate_then_fails_closed_on_missing_supply(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             tmp_path = Path(temporary_directory)
             lock = tmp_path / "formal-lock.json"
-            source_spec_hash = write_blocked_formal_lock(lock)
+            source_spec_hash = write_incomplete_formal_lock(lock)
             workspace = tmp_path / "workspace"
             output = tmp_path / "candidate"
 
@@ -448,15 +450,17 @@ class PrepareCliTests(unittest.TestCase):
 
             self.assertEqual(result.returncode, 5)
             self.assertEqual(result.stdout, "")
-            self.assertEqual(
+            self.assertIn(
+                "ERROR ASSET_ERROR: cannot acquire file:",
                 result.stderr.splitlines()[-1],
-                "ERROR ASSET_ERROR: Candidate source specification status must be ready, got blocked",
             )
+            self.assertIn("qwen3-asr.py", result.stderr.splitlines()[-1])
             self.assertFalse(output.exists())
             cache_files = {
                 path.name for path in (workspace / "cache" / "sha256").iterdir()
+                if not path.name.endswith(".part")
             }
-            self.assertEqual(cache_files, {source_spec_hash})
+            self.assertIn(source_spec_hash, cache_files)
             self.assertFalse(any((workspace / "assemblies").iterdir()))
 
     def test_prepare_rejects_supply_with_wrong_hash_without_sealing(self) -> None:
@@ -505,7 +509,7 @@ class PrepareCliTests(unittest.TestCase):
     def test_prepare_extracts_embedded_license_with_artifact_provenance(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             tmp_path = Path(temporary_directory)
-            entry = tmp_path / "qwen3-asr.exe"
+            entry = tmp_path / "qwen3-asr.py"
             entry.write_bytes(b"portable runtime entry")
             wheel = tmp_path / "dependency.whl"
             with zipfile.ZipFile(wheel, "w") as archive:
@@ -513,7 +517,7 @@ class PrepareCliTests(unittest.TestCase):
                 archive.writestr("dependency-1.0.dist-info/LICENSE.txt", b"dependency terms")
             wheel_bytes = wheel.read_bytes()
             license_target = "licenses/python/dependency.txt"
-            entry_supply = supply(entry, "app/qwen3-asr.exe")
+            entry_supply = supply(entry, "app/qwen3-asr.py")
             entry_supply["license_paths"] = [license_target]
             embedded_license = {
                 "id": "dependency-license",
@@ -543,7 +547,7 @@ class PrepareCliTests(unittest.TestCase):
             self.assertEqual(license_item["source"]["id"], "dependency-license")
             self.assertEqual(license_item["source"]["artifact_size"], len(wheel_bytes))
             self.assertEqual(license_item["source"]["artifact_sha256"], sha256(wheel_bytes))
-            self.assertEqual(by_path["app/qwen3-asr.exe"]["license_paths"], [license_target])
+            self.assertEqual(by_path["app/qwen3-asr.py"]["license_paths"], [license_target])
 
     def test_prepare_rejects_missing_embedded_license_member(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -657,7 +661,7 @@ class PrepareCliTests(unittest.TestCase):
     def test_prepare_seals_complete_manifest_and_license_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             tmp_path = Path(temporary_directory)
-            entry = tmp_path / "qwen3-asr.exe"
+            entry = tmp_path / "qwen3-asr.py"
             entry.write_bytes(b"portable runtime entry")
             license_source = tmp_path / "LICENSE.txt"
             license_source.write_bytes(b"redistribution terms")
@@ -665,7 +669,7 @@ class PrepareCliTests(unittest.TestCase):
             write_lock(
                 lock,
                 [
-                    supply(entry, "app/qwen3-asr.exe"),
+                    supply(entry, "app/qwen3-asr.py"),
                     supply(license_source, "licenses/app.txt"),
                 ],
             )
@@ -701,8 +705,8 @@ class PrepareCliTests(unittest.TestCase):
                 manifest["pending_release_archive"]["pending_archive_identity"],
                 r"^sha256:[0-9a-f]{64}$",
             )
-            self.assertTrue({"app/qwen3-asr.exe", "licenses/app.txt"}.issubset(by_path))
-            self.assertEqual(by_path["app/qwen3-asr.exe"]["license_paths"], ["licenses/app.txt"])
+            self.assertTrue({"app/qwen3-asr.py", "licenses/app.txt"}.issubset(by_path))
+            self.assertEqual(by_path["app/qwen3-asr.py"]["license_paths"], ["licenses/app.txt"])
             for path, item in by_path.items():
                 delivered = output / path
                 self.assertEqual(item["size"], delivered.stat().st_size)
@@ -712,6 +716,69 @@ class PrepareCliTests(unittest.TestCase):
             self.assertEqual(seal["sealed_bundle_identity"], response["sealed_bundle_identity"])
             self.assertNotIn("candidate_bundle_identity", seal)
             self.assertFalse(any((tmp_path / "workspace" / "assemblies").iterdir()))
+
+    def test_bundle_application_entry_verifies_before_dispatch(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            license_source = tmp_path / "LICENSE.txt"
+            license_source.write_bytes(b"license")
+            lock = tmp_path / "supply-lock.json"
+            write_lock(
+                lock,
+                [
+                    supply(PROJECT_ROOT / "app" / "qwen3-asr.py", "app/qwen3-asr.py"),
+                    supply(license_source, "licenses/app.txt"),
+                ],
+            )
+            bundle = tmp_path / "sealed"
+            prepared = run_prepare(lock, tmp_path / "workspace", bundle)
+            self.assertEqual(prepared.returncode, 0, prepared.stderr)
+
+            launched = subprocess.run(
+                [sys.executable, str(bundle / "app" / "qwen3-asr.py")],
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(launched.returncode, 0, launched.stderr)
+            self.assertEqual(json.loads(launched.stdout), json.loads(prepared.stdout))
+
+    def test_bundle_application_entry_fails_closed_on_tamper(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            license_source = tmp_path / "LICENSE.txt"
+            license_source.write_bytes(b"license")
+            lock = tmp_path / "supply-lock.json"
+            write_lock(
+                lock,
+                [
+                    supply(PROJECT_ROOT / "app" / "qwen3-asr.py", "app/qwen3-asr.py"),
+                    supply(license_source, "licenses/app.txt"),
+                ],
+            )
+            bundle = tmp_path / "sealed"
+            self.assertEqual(run_prepare(lock, tmp_path / "workspace", bundle).returncode, 0)
+            (bundle / "assets" / "models" / "asr" / "config.json").write_bytes(b"tampered")
+
+            launched = subprocess.run(
+                [sys.executable, str(bundle / "app" / "qwen3-asr.py")],
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(launched.returncode, 5)
+            self.assertEqual(launched.stdout, "")
+            self.assertEqual(
+                launched.stderr.splitlines()[-1],
+                "ERROR ASSET_ERROR: delivered path assets/models/asr/config.json "
+                "size mismatch: expected 2, got 8",
+            )
 
     def test_prepare_resumes_interrupted_supply_from_retained_partial_cache(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -901,6 +968,77 @@ class PrepareCliTests(unittest.TestCase):
                 }.issubset(paths)
             )
 
+    def test_prepare_excludes_exact_locked_wheel_member(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            wheel = tmp_path / "package-1-py3-none-any.whl"
+            excluded = "package/python312.dll"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("package/__init__.py", b"package")
+                archive.writestr(excluded, b"foreign python runtime")
+            license_source = tmp_path / "LICENSE.txt"
+            license_source.write_bytes(b"license")
+            wheel_supply = supply(wheel, "unused")
+            wheel_supply["id"] = "package-wheel"
+            wheel_supply["kind"] = "python-wheel"
+            wheel_supply["install"] = {
+                "mode": "wheel",
+                "target": "python",
+                "exclude_members": [excluded],
+            }
+            lock = tmp_path / "supply-lock.json"
+            write_lock(lock, [wheel_supply, supply(license_source, "licenses/app.txt")])
+
+            output = tmp_path / "candidate"
+            result = run_prepare(lock, tmp_path / "workspace", output)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((output / "python" / "package" / "__init__.py").is_file())
+            self.assertFalse((output / "python" / "package" / "python312.dll").exists())
+            manifest = json.loads((output / "runtime-manifest.json").read_text(encoding="utf-8"))
+            self.assertNotIn(
+                "python/package/python312.dll", {item["path"] for item in manifest["files"]}
+            )
+            delivered = next(
+                item for item in manifest["files"] if item["path"] == "python/package/__init__.py"
+            )
+            self.assertEqual(
+                delivered["source"]["install"],
+                {
+                    "mode": "wheel",
+                    "target": "python",
+                    "exclude_members": [excluded],
+                },
+            )
+
+    def test_prepare_rejects_missing_locked_wheel_exclusion(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            wheel = tmp_path / "package-1-py3-none-any.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("package/__init__.py", b"package")
+            license_source = tmp_path / "LICENSE.txt"
+            license_source.write_bytes(b"license")
+            wheel_supply = supply(wheel, "unused")
+            wheel_supply["id"] = "package-wheel"
+            wheel_supply["kind"] = "python-wheel"
+            wheel_supply["install"] = {
+                "mode": "wheel",
+                "target": "python",
+                "exclude_members": ["package/python312.dll"],
+            }
+            lock = tmp_path / "supply-lock.json"
+            write_lock(lock, [wheel_supply, supply(license_source, "licenses/app.txt")])
+
+            result = run_prepare(lock, tmp_path / "workspace", tmp_path / "candidate")
+
+            self.assertEqual(result.returncode, 5)
+            self.assertEqual(
+                result.stderr.splitlines()[-1],
+                "ERROR ASSET_ERROR: supply package-wheel lacks excluded ZIP member "
+                "package/python312.dll",
+            )
+
     def test_prepare_rejects_case_colliding_zip_paths_before_sealing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             tmp_path = Path(temporary_directory)
@@ -1057,7 +1195,7 @@ class PrepareCliTests(unittest.TestCase):
             lock_data["supplies"] = [
                 item
                 for item in lock_data["supplies"]
-                if item["install"]["target"] != "app/qwen3-asr.exe"
+                if item["install"]["target"] != "app/qwen3-asr.py"
             ]
             lock.write_text(json.dumps(lock_data), encoding="utf-8")
             output = tmp_path / "candidate"
@@ -1067,7 +1205,7 @@ class PrepareCliTests(unittest.TestCase):
             self.assertEqual(result.returncode, 5)
             self.assertEqual(
                 result.stderr.splitlines()[-1],
-                "ERROR ASSET_ERROR: runtime closure required path missing: app/qwen3-asr.exe",
+                "ERROR ASSET_ERROR: runtime closure required path missing: app/qwen3-asr.py",
             )
             self.assertFalse(output.exists())
 

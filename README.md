@@ -66,7 +66,7 @@ A sealing lock is a JSON object with this shape:
     "root_prefix": ""
   },
   "closure": {
-    "required_paths": ["python/python.exe", "python/python312._pth", "app/qwen3-asr.exe"],
+    "required_paths": ["python/python.exe", "python/python312._pth", "app/qwen3-asr.py"],
     "forbidden_remote_references": [
       "Qwen/Qwen3-ASR-0.6B",
       "Qwen/Qwen3-ForcedAligner-0.6B",
@@ -105,6 +105,8 @@ The final runtime may not contain pip/ensurepip, wheelhouses, updater or downloa
 
 The Runtime manifest inventories every payload path with its size, SHA-256, source artifact ID, source version/revision identity, artifact SHA-256, URI, and license-material paths. It also binds Host qualification policy, driver allowlist, CPython version, Runtime closure policy, and deterministic archive plan.
 
+The delivered `app/qwen3-asr.py` is the issue #15 application-entry tracer bullet. It uses only the standard library, locates the adjacent bundle root, verifies every manifested byte and the Sealed identity, and returns `ASSET_ERROR`/5 before any later application dispatch if verification fails. It contains no acquisition, repair, model-loading, or transcription behavior; issue #16 replaces or extends that seam and therefore produces a new Candidate identity. Invoke it only with the delivered private interpreter: `python\python.exe -I app\qwen3-asr.py`.
+
 ## Model tree locking
 
 `lock-tree` deterministically emits one exact file supply per file in a verified local ordinary directory:
@@ -124,6 +126,6 @@ It rejects symbolic links and Windows path collisions. It does not resolve revis
 
 ## Formal Candidate status
 
-[`supply/candidate-source-spec.json`](supply/candidate-source-spec.json) records exact artifacts already verified for the fixed Candidate. [`supply/model-artifacts.json`](supply/model-artifacts.json) records every model tree file and disposition at both pinned revisions. The source spec is deliberately schema 1 with `status: blocked`; it is not accepted by `prepare` as a supply lock.
+[`supply/candidate-source-spec.json`](supply/candidate-source-spec.json) records exact artifacts verified for the fixed personal-local-research Candidate. [`supply/model-artifacts.json`](supply/model-artifacts.json) records every model tree file and disposition at both pinned revisions, and [`supply/python-wheel-member-inventory.json`](supply/python-wheel-member-inventory.json) records exact license evidence and all Wheel-bundled native members. The schema 1 source spec is now `status: ready`: its concrete engineering inputs are complete enough to attempt a formal build. `ready` is not a Candidate identity and does not claim that preparation or verification succeeded; only successful `prepare`, copied `verify`, `package`, and copied `verify-release` operations produce that evidence.
 
-A formal Candidate must not be sealed until every listed blocker is resolved. In particular, the complete target-selected Windows wheel license/native inventory, PyAV/FFmpeg/x264/x265 artifact-specific provenance and notices, redistribution eligibility for the two app-local VC runtime DLLs already present in the official CPython archive, controlled loader resolution for wheel-bundled native libraries, and a deterministically built formal application entry/project license must be committed as exact supplies. This prevents a partial source inventory from being mistaken for a Sealed bundle.
+The local Candidate gate consists only of technical closure: exact license/notice material mechanically available from selected Wheels, native-file inventory and bundle-private loader closure, the hash-locked Python application entry, and the generated formal supply lock plus verification evidence. Project distribution terms, Microsoft redistribution eligibility, and legal sufficiency of PyAV/FFmpeg/x264/x265 notices are recorded separately under `future_public_distribution_review`. They must be reviewed before publishing the bundle to third parties, but do not block personal local research or local Candidate sealing.

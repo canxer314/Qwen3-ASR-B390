@@ -9,13 +9,26 @@ ROOT = Path(__file__).parents[1]
 
 
 class CandidateSourceSpecTests(unittest.TestCase):
-    def test_source_spec_is_explicitly_non_sealable_and_artifacts_are_exact(self) -> None:
+    def test_source_spec_is_ready_for_local_research_only(self) -> None:
         spec = json.loads((ROOT / "supply" / "candidate-source-spec.json").read_text(encoding="utf-8"))
 
         self.assertEqual(spec["schema_version"], "1")
-        self.assertEqual(spec["status"], "blocked")
+        self.assertEqual(spec["status"], "ready")
+        self.assertEqual(spec["intended_use"], "personal-local-research")
         self.assertNotIn("supplies", spec)
-        self.assertTrue(spec["release_blockers"])
+        self.assertEqual(spec["technical_blockers"], [])
+        closure = spec["technical_closure"]
+        self.assertEqual(closure["application_entry"], "app/qwen3-asr.py")
+        self.assertEqual(closure["python_entry"], "python/python.exe")
+        review_ids = {item["id"] for item in spec["future_public_distribution_review"]}
+        self.assertEqual(
+            review_ids,
+            {
+                "project-delivery-license",
+                "vc-runtime-redistribution-eligibility",
+                "pyav-ffmpeg-license-provenance",
+            },
+        )
         for artifact in spec["verified_artifacts"]:
             self.assertGreater(artifact["size"], 0)
             self.assertRegex(artifact["sha256"], r"^[0-9a-f]{64}$")
@@ -46,9 +59,29 @@ class CandidateSourceSpecTests(unittest.TestCase):
         )
         pyav = artifacts["av==18.0.0"]
         self.assertEqual(pyav["embedded_native_library_count"], 25)
-        self.assertEqual(pyav["third_party_provenance_status"], "incomplete")
-        blocker_ids = {blocker["id"] for blocker in spec["release_blockers"]}
-        self.assertIn("native-loader-closure", blocker_ids)
+        self.assertEqual(pyav["third_party_provenance_status"], "inventory-recorded")
+        inventory_path = ROOT / spec["python_wheel_member_inventory"]["path"]
+        inventory_content = inventory_path.read_bytes()
+        inventory = json.loads(inventory_content)
+        self.assertEqual(
+            "sha256:" + hashlib.sha256(inventory_content).hexdigest(),
+            spec["python_wheel_member_inventory"]["identity"],
+        )
+        self.assertEqual(inventory["artifact_count"], 115)
+        self.assertEqual(inventory["native_member_count"], 502)
+        self.assertEqual(inventory["delivered_native_member_count"], 501)
+        exclusions = {
+            (item["package"], item["source_member"])
+            for item in inventory["selection_rules"]["excluded_members"]
+        }
+        self.assertEqual(
+            exclusions,
+            {
+                ("torchvision", "torchvision/python312.dll"),
+                ("setuptools", "setuptools/tests/config/downloads/__init__.py"),
+                ("setuptools", "setuptools/tests/config/downloads/preload.py"),
+            },
+        )
 
     def test_wheel_lock_selects_one_complete_artifact_per_package(self) -> None:
         path = ROOT / "supply" / "python-wheel-artifacts.json"
@@ -78,6 +111,19 @@ class CandidateSourceSpecTests(unittest.TestCase):
             self.assertRegex(model["revision"], r"^[0-9a-f]{40}$")
             files = {item["path"]: item for item in model["files"]}
             self.assertEqual(len(files), 10)
+            self.assertEqual(
+                {item["path"] for item in model["files"] if item["disposition"] == "runtime"},
+                {
+                    "chat_template.json",
+                    "config.json",
+                    "generation_config.json",
+                    "merges.txt",
+                    "model.safetensors",
+                    "preprocessor_config.json",
+                    "tokenizer_config.json",
+                    "vocab.json",
+                },
+            )
             self.assertEqual(files[".gitattributes"]["disposition"], "source-only")
             self.assertEqual(files["README.md"]["disposition"], "license-material")
             self.assertEqual(files["model.safetensors"]["disposition"], "runtime")

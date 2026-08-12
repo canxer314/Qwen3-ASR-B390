@@ -69,8 +69,9 @@
           "allOf": [
             {"contains": {"const": "python/python.exe"}},
             {"contains": {"const": "python/python312._pth"}},
-            {"contains": {"const": "app/qwen3-asr.exe"}},
+            {"contains": {"const": "app/qwen3-asr.py"}},
             {"contains": {"const": "supply/candidate-source-spec.json"}},
+            {"contains": {"const": "supply/python-wheel-member-inventory.json"}},
             {"contains": {"const": "assets/models/asr/config.json"}},
             {"contains": {"const": "assets/models/asr/model.safetensors"}},
             {"contains": {"const": "assets/models/aligner/config.json"}},
@@ -129,7 +130,13 @@
             "mode": {"enum": ["file", "zip-tree", "wheel", "zip-member"]},
             "target": {"$ref": "#/$defs/path"},
             "strip_prefix": {"$ref": "#/$defs/path"},
-            "member": {"$ref": "#/$defs/path"}
+            "member": {"$ref": "#/$defs/path"},
+            "exclude_members": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"$ref": "#/$defs/path"}
+            }
           },
           "allOf": [
             {
@@ -139,6 +146,10 @@
             {
               "if": {"properties": {"mode": {"enum": ["file", "zip-tree", "wheel"]}}, "required": ["mode"]},
               "then": {"not": {"required": ["member"]}}
+            },
+            {
+              "if": {"properties": {"mode": {"enum": ["file", "zip-tree", "zip-member"]}}, "required": ["mode"]},
+              "then": {"not": {"required": ["exclude_members"]}}
             },
             {
               "if": {"properties": {"mode": {"const": "file"}}, "required": ["mode"]},

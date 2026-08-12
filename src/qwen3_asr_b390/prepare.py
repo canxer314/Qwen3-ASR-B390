@@ -33,7 +33,7 @@ CPYTHON_ARTIFACT = (
 HOST_POLICY_SHA256 = "5065b8be227685d60128099e38b8f35c4213401aab3e22c68ae5518dde165aaa"
 DRIVER_POLICY_SHA256 = "e37c269ebf08c32b2ca0e9f615ed97a0959ca012ae56e499c805b67dfce15dd6"
 CANDIDATE_SOURCE_SPEC_SHA256 = (
-    "2330acd32edc1997c99408439a9ee0d486ef60c3d5f3886affebab7cd7c36fe5"
+    "1d630f9770100ebee95a673e3d95eb6015404c360c3fe49f26ccd5383aba9712"
 )
 ASR_MODEL_IDENTITY = "Qwen/Qwen3-ASR-0.6B@5eb144179a02acc5e5ba31e748d22b0cf3e303b0"
 ALIGNER_MODEL_IDENTITY = (
@@ -116,8 +116,9 @@ TEXT_CONFIG_SUFFIXES = {
 FORMAL_REQUIRED_PATHS = {
     "python/python.exe",
     "python/python312._pth",
-    "app/qwen3-asr.exe",
+    "app/qwen3-asr.py",
     "supply/candidate-source-spec.json",
+    "supply/python-wheel-member-inventory.json",
     "assets/models/asr/config.json",
     "assets/models/asr/model.safetensors",
     "assets/models/aligner/config.json",
@@ -137,6 +138,7 @@ class Install:
     target: str
     strip_prefix: str | None
     member: str | None
+    exclude_members: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -458,7 +460,7 @@ def _load_lock(path: Path) -> Lock:
         install_value = _require_object(item.get("install"), f"supply {supply_id} install")
         _reject_unknown_keys(
             install_value,
-            {"mode", "target", "strip_prefix", "member"},
+            {"mode", "target", "strip_prefix", "member", "exclude_members"},
             f"supply {supply_id} install",
         )
         mode = _require_string(install_value.get("mode"), f"supply {supply_id} install mode")
@@ -483,6 +485,19 @@ def _load_lock(path: Path) -> Lock:
             member = _safe_relative_path(member_value, f"supply {supply_id} member")
         elif member_value is not None:
             raise AssetError(f"supply {supply_id} member requires zip-member install mode")
+        raw_exclude_members = install_value.get("exclude_members", [])
+        if "exclude_members" in install_value and mode != "wheel":
+            raise AssetError(f"supply {supply_id} exclude_members requires wheel install mode")
+        if not isinstance(raw_exclude_members, list) or not all(
+            isinstance(excluded, str) for excluded in raw_exclude_members
+        ):
+            raise AssetError(f"supply {supply_id} exclude_members must be a string list")
+        exclude_members = tuple(
+            _safe_relative_path(excluded, f"supply {supply_id} excluded member")
+            for excluded in raw_exclude_members
+        )
+        if len({excluded.casefold() for excluded in exclude_members}) != len(exclude_members):
+            raise AssetError(f"supply {supply_id} repeats excluded member")
         if supply_id in seen_ids:
             raise AssetError(f"duplicate supply id {supply_id}")
         if mode in ("file", "zip-member") and target.casefold() in seen_targets:
@@ -514,6 +529,7 @@ def _load_lock(path: Path) -> Lock:
                     target=target,
                     strip_prefix=strip_prefix,
                     member=member,
+                    exclude_members=exclude_members,
                 ),
             )
         )
@@ -832,7 +848,30 @@ def _install_supply(
                 )
             destinations.append((supply.install.target, info))
         else:
+            excluded_counts = {
+                excluded: sum(
+                    info.filename.casefold() == excluded.casefold()
+                    for info in archive.infolist()
+                )
+                for excluded in supply.install.exclude_members
+            }
+            for excluded, count in excluded_counts.items():
+                if count == 0:
+                    archive.close()
+                    raise AssetError(
+                        f"supply {supply.supply_id} lacks excluded ZIP member {excluded}"
+                    )
+                if count != 1:
+                    archive.close()
+                    raise AssetError(
+                        f"supply {supply.supply_id} repeats excluded ZIP member {excluded}"
+                    )
+            excluded_folded = {
+                excluded.casefold() for excluded in supply.install.exclude_members
+            }
             for info in archive.infolist():
+                if info.filename.casefold() in excluded_folded:
+                    continue
                 if info.is_dir():
                     continue
                 if not _zip_member_is_regular(info):
@@ -1060,6 +1099,11 @@ def _manifest(lock: Lock, assembly: Path, delivered_files: list[DeliveredFile]) 
                     "uri": supply.source,
                     "artifact_size": supply.size,
                     "artifact_sha256": supply.sha256,
+                    "install": {
+                        "mode": supply.install.mode,
+                        "target": supply.install.target,
+                        "exclude_members": list(supply.install.exclude_members),
+                    },
                 },
                 "license_paths": list(supply.license_paths),
             }
