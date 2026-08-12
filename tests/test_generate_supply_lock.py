@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,8 +18,19 @@ SPEC.loader.exec_module(MODULE)
 
 
 class SupplyLockGeneratorTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=ROOT,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            check=True,
+        ).stdout.strip()
+
     def test_generated_lock_covers_exact_formal_inputs(self) -> None:
-        lock = MODULE.build_lock("0" * 40)
+        lock = MODULE.build_lock(self.commit)
         supplies = lock["supplies"]
         wheel_supplies = [item for item in supplies if item["kind"] == "python-wheel"]
         model_supplies = [item for item in supplies if item["kind"] == "model-file"]
@@ -54,10 +66,24 @@ class SupplyLockGeneratorTests(unittest.TestCase):
             len([path for path in required if path.startswith("assets/models/")]), 16
         )
 
+    def test_repository_supplies_use_immutable_git_blob_bytes(self) -> None:
+        commit = self.commit
+        lock = MODULE.build_lock(commit)
+        app = next(item for item in lock["supplies"] if item["id"] == "application-entry")
+        blob = subprocess.run(
+            ["git", "show", f"{commit}:app/qwen3-asr.py"],
+            cwd=ROOT,
+            capture_output=True,
+            check=True,
+        ).stdout
+
+        self.assertEqual(app["size"], len(blob))
+        self.assertEqual(app["sha256"], MODULE.hashlib.sha256(blob).hexdigest())
+
     def test_generator_check_compares_canonical_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             output = Path(temporary_directory) / "supply.lock.json"
-            commit = "0" * 40
+            commit = self.commit
             output.write_bytes(MODULE.canonical_json(MODULE.build_lock(commit)))
 
             with mock.patch.object(MODULE, "resolve_commit", return_value=commit):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -60,8 +61,13 @@ class CandidateSourceSpecTests(unittest.TestCase):
         pyav = artifacts["av==18.0.0"]
         self.assertEqual(pyav["embedded_native_library_count"], 25)
         self.assertEqual(pyav["third_party_provenance_status"], "inventory-recorded")
-        inventory_path = ROOT / spec["python_wheel_member_inventory"]["path"]
-        inventory_content = inventory_path.read_bytes()
+        inventory_path = spec["python_wheel_member_inventory"]["path"]
+        inventory_content = subprocess.run(
+            ["git", "show", f"HEAD:{inventory_path}"],
+            cwd=ROOT,
+            capture_output=True,
+            check=True,
+        ).stdout
         inventory = json.loads(inventory_content)
         self.assertEqual(
             "sha256:" + hashlib.sha256(inventory_content).hexdigest(),

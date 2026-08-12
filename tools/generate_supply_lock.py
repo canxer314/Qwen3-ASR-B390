@@ -21,6 +21,17 @@ def file_record(path: Path) -> tuple[int, str]:
     return len(content), hashlib.sha256(content).hexdigest()
 
 
+def repository_file_record(commit: str, path: str) -> tuple[int, str]:
+    completed = subprocess.run(
+        ["git", "show", f"{commit}:{path}"],
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+    )
+    content = completed.stdout
+    return len(content), hashlib.sha256(content).hexdigest()
+
+
 def raw_uri(commit: str, path: str) -> str:
     return f"{RAW_BASE}/{commit}/{path}"
 
@@ -78,7 +89,7 @@ def build_lock(commit: str) -> dict[str, Any]:
         raise ValueError("wheel artifact and member inventories must match exactly")
 
     app_notice = "licenses/application-local-research-notice.txt"
-    app_notice_size, app_notice_hash = file_record(ROOT / app_notice)
+    app_notice_size, app_notice_hash = repository_file_record(commit, app_notice)
     supplies: list[dict[str, Any]] = [
         file_supply(
             supply_id="application-local-research-notice",
@@ -104,7 +115,7 @@ def build_lock(commit: str) -> dict[str, Any]:
         ("qualified-driver-policy", "policy", "policies/qualified-drivers.json"),
     ]
     for supply_id, kind, target in repository_files:
-        size, digest = file_record(ROOT / target)
+        size, digest = repository_file_record(commit, target)
         supplies.append(
             file_supply(
                 supply_id=supply_id,
@@ -241,11 +252,11 @@ def build_lock(commit: str) -> dict[str, Any]:
                 )
             )
 
-    source_spec_size, source_spec_hash = file_record(
-        ROOT / "supply/candidate-source-spec.json"
+    source_spec_size, source_spec_hash = repository_file_record(
+        commit, "supply/candidate-source-spec.json"
     )
-    host_size, host_hash = file_record(ROOT / "policies/host-qualification.json")
-    driver_size, driver_hash = file_record(ROOT / "policies/qualified-drivers.json")
+    host_size, host_hash = repository_file_record(commit, "policies/host-qualification.json")
+    driver_size, driver_hash = repository_file_record(commit, "policies/qualified-drivers.json")
     del source_spec_size, host_size, driver_size
     required_paths = sorted(
         {
