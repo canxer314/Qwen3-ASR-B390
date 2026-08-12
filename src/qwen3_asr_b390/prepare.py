@@ -1020,7 +1020,7 @@ def _validate_runtime_closure_entry(
         path_text,
         stream,
         forbidden_references if scan_remote_references else (),
-        require_utf8=effective_suffix in TEXT_CONFIG_SUFFIXES,
+        require_utf8=scan_remote_references and effective_suffix in TEXT_CONFIG_SUFFIXES,
         capture_text=effective_suffix == "._pth",
     )
     if effective_suffix == "._pth":

@@ -1487,6 +1487,31 @@ class PrepareCliTests(unittest.TestCase):
             self.assertIn("archived runtime path", verified.stderr)
             self.assertIn("source id", verified.stderr)
 
+    def test_prepare_allows_non_utf8_dependency_documentation(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            document = tmp_path / "EULA.txt"
+            document.write_bytes(b"license bytes: \xff")
+            license_source = tmp_path / "LICENSE.txt"
+            license_source.write_bytes(b"license")
+            lock = tmp_path / "supply-lock.json"
+            write_lock(
+                lock,
+                [
+                    supply(document, "python/share/doc/dependency/EULA.txt"),
+                    supply(license_source, "licenses/app.txt"),
+                ],
+            )
+
+            output = tmp_path / "candidate"
+            result = run_prepare(lock, tmp_path / "workspace", output)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                (output / "python/share/doc/dependency/EULA.txt").read_bytes(),
+                b"license bytes: \xff",
+            )
+
     def test_prepare_rejects_undecodable_runtime_configuration(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             tmp_path = Path(temporary_directory)
