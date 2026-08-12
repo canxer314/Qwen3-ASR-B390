@@ -56,6 +56,14 @@ The versioned inventory that binds every delivered path to its size, SHA-256, so
 
 A Portable runtime bundle that has achieved Runtime closure, completed assembly and full verification, and been atomically published from its Bundle preparation workspace. Its identity is immutable once sealed; it may enter the Offline runtime phase and Acceptance, but is not a Bundle release.
 
+## Sealed bundle identity
+
+The immutable identity of a verified Sealed bundle directory. It binds the Runtime manifest, every delivered payload byte and the deterministic pending archive profile, and remains independently verifiable after the directory is copied or extracted without its release archive.
+
+## Candidate bundle identity
+
+The immutable identity assigned only after a Sealed bundle has been packaged as a Candidate archive. It binds the Sealed bundle identity, Runtime manifest identity, deterministic pending archive identity and actual outer archive SHA-256. It is recorded in an external Candidate receipt because embedding an archive's own hash inside that archive would create a circular identity.
+
 ## Offline runtime phase
 
 The phase in which a Sealed bundle performs File transcription using only verified local assets. Missing or mismatched assets cause failure rather than network retrieval or repair.
@@ -74,7 +82,7 @@ An attempted network or remote-asset operation during the Offline runtime phase.
 
 ## Candidate bundle
 
-A Sealed bundle sent to a Supported host for formal evaluation. Before Acceptance, it is not a Bundle release.
+A Sealed bundle packaged in a hash-identified Candidate archive and sent to a Supported host for formal evaluation. Its Candidate bundle identity binds its Sealed bundle identity and actual outer archive identity. Before Acceptance, it is not a Bundle release.
 
 ## Acceptance sample
 
