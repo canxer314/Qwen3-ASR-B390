@@ -43,6 +43,30 @@ def canonical_json(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
+def rewrite_bundle_controls(bundle: Path, transform: Callable[[dict[str, Any]], None]) -> None:
+    manifest_path = bundle / "runtime-manifest.json"
+    seal_path = bundle / "SEALED.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    transform(manifest)
+    manifest_bytes = canonical_json(manifest)
+    manifest_path.write_bytes(manifest_bytes)
+    inventory = [
+        {"path": item["path"], "size": item["size"], "sha256": item["sha256"]}
+        for item in manifest["files"]
+    ]
+    seal = json.loads(seal_path.read_text(encoding="utf-8"))
+    seal["runtime_manifest_identity"] = "sha256:" + sha256(manifest_bytes)
+    seal["payload_tree_identity"] = "sha256:" + sha256(canonical_json(inventory))
+    inputs = {
+        "schema_version": "2",
+        "runtime_manifest_identity": seal["runtime_manifest_identity"],
+        "payload_tree_identity": seal["payload_tree_identity"],
+        "pending_archive_identity": seal["pending_archive_identity"],
+    }
+    seal["sealed_bundle_identity"] = "sha256:" + sha256(canonical_json(inputs))
+    seal_path.write_bytes(canonical_json(seal))
+
+
 def rewrite_candidate_receipt(release: Path) -> None:
     archive = release / "qwen3-asr-b390.zip"
     archive_digest = sha256(archive.read_bytes())
@@ -830,6 +854,82 @@ class PrepareCliTests(unittest.TestCase):
 
             self.assertEqual(launched.returncode, 0, launched.stderr)
             self.assertEqual(json.loads(launched.stdout), json.loads(prepared.stdout))
+
+    def test_bundle_application_entry_scans_remote_reference_across_chunk_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            license_source = tmp_path / "LICENSE.txt"
+            license_source.write_bytes(b"license")
+            configuration = tmp_path / "runtime.dat"
+            configuration.write_bytes(b"x" * (1024 * 1024 + 32))
+            lock = tmp_path / "supply-lock.json"
+            write_lock(
+                lock,
+                [
+                    supply(PROJECT_ROOT / "app" / "qwen3-asr.py", "app/qwen3-asr.py"),
+                    supply(configuration, "app/runtime.dat"),
+                    supply(license_source, "licenses/app.txt"),
+                ],
+            )
+            bundle = tmp_path / "sealed"
+            self.assertEqual(run_prepare(lock, tmp_path / "workspace", bundle).returncode, 0)
+
+            delivered = bundle / "app" / "runtime.dat"
+            pattern = b"huggingface.co"
+            forged = b"x" * (1024 * 1024 - 5) + pattern
+            forged += b"x" * (delivered.stat().st_size - len(forged))
+            delivered.write_bytes(forged)
+
+            def bind_forged_configuration(manifest: dict[str, Any]) -> None:
+                item = next(
+                    value for value in manifest["files"] if value["path"] == "app/runtime.dat"
+                )
+                item["sha256"] = sha256(forged)
+
+            rewrite_bundle_controls(bundle, bind_forged_configuration)
+            launched = subprocess.run(
+                [sys.executable, str(bundle / "app" / "qwen3-asr.py")],
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(launched.returncode, 5)
+            self.assertIn("runtime closure forbids remote reference in app/runtime.dat", launched.stderr)
+
+    def test_bundle_application_entry_rejects_self_consistent_untrusted_formal_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            license_source = tmp_path / "LICENSE.txt"
+            license_source.write_bytes(b"license")
+            lock = tmp_path / "supply-lock.json"
+            write_lock(
+                lock,
+                [
+                    supply(PROJECT_ROOT / "app" / "qwen3-asr.py", "app/qwen3-asr.py"),
+                    supply(license_source, "licenses/app.txt"),
+                ],
+            )
+            bundle = tmp_path / "sealed"
+            self.assertEqual(run_prepare(lock, tmp_path / "workspace", bundle).returncode, 0)
+
+            def forge_formal_profile(manifest: dict[str, Any]) -> None:
+                manifest["runtime"]["bundle_profile"] = "formal"
+
+            rewrite_bundle_controls(bundle, forge_formal_profile)
+            launched = subprocess.run(
+                [sys.executable, str(bundle / "app" / "qwen3-asr.py")],
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(launched.returncode, 5)
+            self.assertIn("ASSET_ERROR", launched.stderr)
 
     def test_bundle_application_entry_fails_closed_on_tamper(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
