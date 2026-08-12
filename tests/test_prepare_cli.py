@@ -10,6 +10,8 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.parse
+import urllib.request
 import warnings
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -407,9 +409,14 @@ def run_cli(
 
 
 def run_prepare(
-    lock: Path, workspace: Path, output: Path, *, env_updates: dict[str, str] | None = None
+    lock: Path,
+    workspace: Path,
+    output: Path,
+    *,
+    env_updates: dict[str, str] | None = None,
+    offline: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    return run_cli(
+    arguments = [
         "prepare",
         "--lock",
         str(lock),
@@ -417,8 +424,10 @@ def run_prepare(
         str(workspace),
         "--output",
         str(output),
-        env_updates=env_updates,
-    )
+    ]
+    if offline:
+        arguments.append("--offline")
+    return run_cli(*arguments, env_updates=env_updates)
 
 
 def run_verify(bundle: Path) -> subprocess.CompletedProcess[str]:
@@ -486,6 +495,81 @@ class PrepareCliTests(unittest.TestCase):
                 f"expected {'0' * 64}, got {sha256(source.read_bytes())}",
             )
             self.assertFalse(output.exists())
+
+    def test_prepare_offline_cache_miss_never_requests_network(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            requests = 0
+
+            class CountingHandler(BaseHTTPRequestHandler):
+                def do_GET(self) -> None:
+                    nonlocal requests
+                    requests += 1
+                    self.send_response(500)
+                    self.end_headers()
+
+                def log_message(self, format: str, *args: object) -> None:
+                    pass
+
+            server = ThreadingHTTPServer(("127.0.0.1", 0), CountingHandler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                source_spec = tmp_path / "source-spec.json"
+                source_spec.write_bytes(b'{"schema_version":"1","status":"test"}\n')
+                lock = tmp_path / "supply-lock.json"
+                source_supply = supply(source_spec, "supply/candidate-source-spec.json")
+                source_supply["kind"] = "source-spec"
+                write_lock(lock, [source_supply])
+                lock_data = json.loads(lock.read_text(encoding="utf-8"))
+                locked = next(
+                    item
+                    for item in lock_data["supplies"]
+                    if item["install"]["target"] == "app/qwen3-asr.py"
+                )
+                locked["source"] = f"http://127.0.0.1:{server.server_port}/entry.py"
+                lock.write_text(json.dumps(lock_data), encoding="utf-8")
+
+                result = run_prepare(
+                    lock, tmp_path / "workspace", tmp_path / "candidate", offline=True
+                )
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join()
+
+            self.assertEqual(result.returncode, 5)
+            self.assertEqual(requests, 0)
+            self.assertIn("offline cache miss for supply", result.stderr)
+            self.assertFalse((tmp_path / "candidate").exists())
+
+    def test_prepare_offline_seals_from_complete_verified_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            license_source = tmp_path / "LICENSE.txt"
+            license_source.write_bytes(b"license")
+            lock = tmp_path / "supply-lock.json"
+            write_lock(
+                lock,
+                [
+                    supply(PROJECT_ROOT / "app" / "qwen3-asr.py", "app/qwen3-asr.py"),
+                    supply(license_source, "licenses/app.txt"),
+                ],
+            )
+            workspace = tmp_path / "workspace"
+            cache = workspace / "cache" / "sha256"
+            cache.mkdir(parents=True)
+            lock_data = json.loads(lock.read_text(encoding="utf-8"))
+            for item in lock_data["supplies"]:
+                parsed = urllib.parse.urlparse(item["source"])
+                source_path = Path(urllib.request.url2pathname(parsed.path))
+                shutil.copyfile(source_path, cache / item["sha256"])
+
+            output = tmp_path / "candidate"
+            result = run_prepare(lock, workspace, output, offline=True)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((output / "SEALED.json").is_file())
 
     def test_prepare_translates_filesystem_failure_to_asset_error(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -1106,6 +1190,29 @@ class PrepareCliTests(unittest.TestCase):
                 self.assertFalse(output.exists())
                 self.assertFalse(any((workspace / "assemblies").iterdir()))
                 self.assertTrue(any((workspace / "diagnostics").iterdir()))
+
+    def test_prepare_allows_provenance_and_dependency_remote_references(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            dependency = tmp_path / "dependency.py"
+            dependency.write_bytes(b'DOCUMENTATION = "https://huggingface.co/example"\n')
+            provenance = tmp_path / "inventory.json"
+            provenance.write_bytes(b'{"source":"Qwen/Qwen3-ASR-0.6B"}\n')
+            license_source = tmp_path / "LICENSE.txt"
+            license_source.write_bytes(b"license")
+            lock = tmp_path / "supply-lock.json"
+            write_lock(
+                lock,
+                [
+                    supply(dependency, "python/dependency.py"),
+                    supply(provenance, "supply/provenance.json"),
+                    supply(license_source, "licenses/app.txt"),
+                ],
+            )
+
+            result = run_prepare(lock, tmp_path / "workspace", tmp_path / "candidate")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_prepare_allows_license_urls_while_rejecting_runtime_remote_references(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

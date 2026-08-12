@@ -42,6 +42,24 @@ class SupplyLockGeneratorTests(unittest.TestCase):
 
         self.assertEqual(len(wheel_supplies), 115)
         self.assertEqual(len({item["identity"] for item in wheel_supplies}), 115)
+        wheel_inventory = json.loads(
+            (ROOT / "supply" / "python-wheel-artifacts.json").read_text(encoding="utf-8")
+        )
+        expected_wheels = {
+            (item["name"], item["version"], item["url"], item["size"], item["sha256"])
+            for item in wheel_inventory["artifacts"]
+        }
+        actual_wheels = {
+            (
+                item["identity"].split("==", 1)[0],
+                item["identity"].split("==", 1)[1],
+                item["source"],
+                item["size"],
+                item["sha256"],
+            )
+            for item in wheel_supplies
+        }
+        self.assertEqual(actual_wheels, expected_wheels)
         self.assertEqual(len(model_supplies), 16)
         self.assertTrue(all(item["install"]["target"] == "python" for item in wheel_supplies))
         for item in supplies:
@@ -64,6 +82,23 @@ class SupplyLockGeneratorTests(unittest.TestCase):
         self.assertIn("supply/python-wheel-member-inventory.json", required)
         self.assertEqual(
             len([path for path in required if path.startswith("assets/models/")]), 16
+        )
+
+    def test_committed_formal_lock_is_current(self) -> None:
+        output = ROOT / "supply" / "supply.lock.json"
+        lock = json.loads(output.read_text(encoding="utf-8"))
+        source = next(
+            item["source"]
+            for item in lock["supplies"]
+            if item["id"] == "application-entry"
+        )
+        commit = source.split("/")[5]
+
+        self.assertEqual(
+            MODULE.main(
+                ["--source-commit", commit, "--output", str(output), "--check"]
+            ),
+            0,
         )
 
     def test_repository_supplies_use_immutable_git_blob_bytes(self) -> None:

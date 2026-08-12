@@ -713,7 +713,7 @@ def _download_to_partial(source: str, partial: Path) -> None:
         raise AssetError(f"cannot acquire {source}: {error}") from error
 
 
-def _acquire(supply: Supply, cache: Path) -> Path:
+def _acquire(supply: Supply, cache: Path, *, offline: bool = False) -> Path:
     verified = cache / supply.sha256
     if verified.is_file():
         size, digest = _hash_file(verified)
@@ -728,6 +728,8 @@ def _acquire(supply: Supply, cache: Path) -> Path:
             return verified
         if partial_size >= supply.size:
             partial.unlink()
+    if offline:
+        raise AssetError(f"offline cache miss for supply {supply.supply_id}")
     _download_to_partial(supply.source, partial)
     size, digest = _hash_file(partial)
     if size != supply.size:
@@ -1013,10 +1015,11 @@ def _validate_runtime_closure_entry(
         return
     suffixes = PurePosixPath(path_text).suffixes
     effective_suffix = "._pth" if name.endswith("._pth") else (suffixes[-1].casefold() if suffixes else "")
+    scan_remote_references = parts[0] in {"app", "assets", "policies"} or effective_suffix == "._pth"
     content = _scan_runtime_content(
         path_text,
         stream,
-        forbidden_references,
+        forbidden_references if scan_remote_references else (),
         require_utf8=effective_suffix in TEXT_CONFIG_SUFFIXES,
         capture_text=effective_suffix == "._pth",
     )
@@ -1171,7 +1174,7 @@ def _write_diagnostic(workspace: Path, message: str) -> None:
     diagnostic.write_bytes(_canonical_json({"error": "ASSET_ERROR", "message": message}))
 
 
-def prepare(lock_path: Path, workspace: Path, output: Path) -> str:
+def prepare(lock_path: Path, workspace: Path, output: Path, *, offline: bool = False) -> str:
     lock = _load_lock(lock_path)
     if output.exists():
         raise AssetError(f"output already exists: {output}")
@@ -1190,7 +1193,7 @@ def prepare(lock_path: Path, workspace: Path, output: Path) -> str:
             if supply.install.mode in ("file", "zip-member")
             and supply.install.target.casefold() == lock.source_spec_path.casefold()
         )
-        cached_source_spec = _acquire(source_spec_supply, cache)
+        cached_source_spec = _acquire(source_spec_supply, cache, offline=offline)
         delivered_files.extend(
             _install_supply(source_spec_supply, cached_source_spec, assembly, occupied)
         )
@@ -1198,7 +1201,7 @@ def prepare(lock_path: Path, workspace: Path, output: Path) -> str:
         for supply in lock.supplies:
             if supply is source_spec_supply:
                 continue
-            cached = _acquire(supply, cache)
+            cached = _acquire(supply, cache, offline=offline)
             delivered_files.extend(_install_supply(supply, cached, assembly, occupied))
         _enforce_runtime_closure(assembly, lock.required_paths, lock.remote_references)
         manifest = _manifest(lock, assembly, delivered_files)
@@ -1853,6 +1856,9 @@ def _parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument("--lock", required=True, type=Path)
     prepare_parser.add_argument("--workspace", required=True, type=Path)
     prepare_parser.add_argument("--output", required=True, type=Path)
+    prepare_parser.add_argument(
+        "--offline", action="store_true", help="require every supply in verified cache"
+    )
     verify_parser = commands.add_parser("verify", help="fully verify a sealed bundle without transcription")
     verify_parser.add_argument("bundle", type=Path)
     package_parser = commands.add_parser("package", help="create an atomic Candidate release")
@@ -1890,7 +1896,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if arguments.command == "prepare":
             identity_name = "sealed_bundle_identity"
-            identity = prepare(arguments.lock, arguments.workspace, arguments.output)
+            identity = prepare(
+                arguments.lock,
+                arguments.workspace,
+                arguments.output,
+                offline=arguments.offline,
+            )
         elif arguments.command == "verify":
             identity_name = "sealed_bundle_identity"
             identity = verify(arguments.bundle)

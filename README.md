@@ -10,6 +10,12 @@ python prepare.py prepare `
   --workspace D:\bundle-workspace `
   --output D:\sealed\qwen3-asr-b390
 
+python prepare.py prepare `
+  --offline `
+  --lock supply.lock.json `
+  --workspace D:\bundle-workspace `
+  --output D:\sealed\qwen3-asr-b390
+
 python prepare.py verify D:\copied\qwen3-asr-b390
 
 python prepare.py package `
@@ -19,7 +25,7 @@ python prepare.py package `
 python prepare.py verify-release D:\copied\candidate
 ```
 
-`prepare` can use `file:`, HTTP, or HTTPS supplies. It stores artifacts in `WORKSPACE/cache/sha256`, resumes interrupted HTTP transfers with `Range`, verifies size and SHA-256 before installation, assembles only under `WORKSPACE/assemblies`, performs full verification, and atomically renames the staging directory to `--output`. Failure retains verified cache and JSON diagnostics but removes assembly state.
+`prepare` can use `file:`, HTTP, or HTTPS supplies. It stores artifacts in `WORKSPACE/cache/sha256`, resumes interrupted HTTP transfers with `Range`, verifies size and SHA-256 before installation, assembles only under `WORKSPACE/assemblies`, performs full verification, and atomically renames the staging directory to `--output`. Failure retains verified cache and JSON diagnostics but removes assembly state. With `--offline`, every supply must already exist and verify in the content-addressed cache; a miss returns `ASSET_ERROR` before any network request is constructed.
 
 `verify` performs a network-free, full byte verification after directory copy. It rejects an invalid manifest or seal, missing, unlisted, colliding, symlinked, or tampered paths, invalid license references, and Runtime closure violations with exit code 5 and `ERROR ASSET_ERROR:`.
 
