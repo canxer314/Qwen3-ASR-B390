@@ -126,12 +126,25 @@
           "additionalProperties": false,
           "required": ["mode", "target"],
           "properties": {
-            "mode": {"enum": ["file", "zip-tree", "wheel"]},
+            "mode": {"enum": ["file", "zip-tree", "wheel", "zip-member"]},
             "target": {"$ref": "#/$defs/path"},
-            "strip_prefix": {"$ref": "#/$defs/path"}
+            "strip_prefix": {"$ref": "#/$defs/path"},
+            "member": {"$ref": "#/$defs/path"}
           },
-          "if": {"properties": {"mode": {"const": "file"}}},
-          "then": {"not": {"required": ["strip_prefix"]}}
+          "allOf": [
+            {
+              "if": {"properties": {"mode": {"const": "zip-member"}}, "required": ["mode"]},
+              "then": {"required": ["member"], "not": {"required": ["strip_prefix"]}}
+            },
+            {
+              "if": {"properties": {"mode": {"enum": ["file", "zip-tree", "wheel"]}}, "required": ["mode"]},
+              "then": {"not": {"required": ["member"]}}
+            },
+            {
+              "if": {"properties": {"mode": {"const": "file"}}, "required": ["mode"]},
+              "then": {"not": {"required": ["strip_prefix"]}}
+            }
+          ]
         }
       }
     }

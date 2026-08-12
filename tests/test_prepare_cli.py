@@ -4,11 +4,13 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+import warnings
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -499,6 +501,158 @@ class PrepareCliTests(unittest.TestCase):
             self.assertEqual(result.stdout, "")
             self.assertIn("ERROR ASSET_ERROR: filesystem operation failed:", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
+
+    def test_prepare_extracts_embedded_license_with_artifact_provenance(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            entry = tmp_path / "qwen3-asr.exe"
+            entry.write_bytes(b"portable runtime entry")
+            wheel = tmp_path / "dependency.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("dependency/__init__.py", b"")
+                archive.writestr("dependency-1.0.dist-info/LICENSE.txt", b"dependency terms")
+            wheel_bytes = wheel.read_bytes()
+            license_target = "licenses/python/dependency.txt"
+            entry_supply = supply(entry, "app/qwen3-asr.exe")
+            entry_supply["license_paths"] = [license_target]
+            embedded_license = {
+                "id": "dependency-license",
+                "identity": "dependency==1.0:LICENSE.txt",
+                "kind": "license",
+                "source": wheel.as_uri(),
+                "size": len(wheel_bytes),
+                "sha256": sha256(wheel_bytes),
+                "license_paths": [license_target],
+                "install": {
+                    "mode": "zip-member",
+                    "target": license_target,
+                    "member": "dependency-1.0.dist-info/LICENSE.txt",
+                },
+            }
+            lock = tmp_path / "supply-lock.json"
+            write_lock(lock, [entry_supply, embedded_license])
+
+            output = tmp_path / "candidate"
+            result = run_prepare(lock, tmp_path / "workspace", output)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((output / license_target).read_bytes(), b"dependency terms")
+            manifest = json.loads((output / "runtime-manifest.json").read_text(encoding="utf-8"))
+            by_path = {item["path"]: item for item in manifest["files"]}
+            license_item = by_path[license_target]
+            self.assertEqual(license_item["source"]["id"], "dependency-license")
+            self.assertEqual(license_item["source"]["artifact_size"], len(wheel_bytes))
+            self.assertEqual(license_item["source"]["artifact_sha256"], sha256(wheel_bytes))
+            self.assertEqual(by_path["app/qwen3-asr.exe"]["license_paths"], [license_target])
+
+    def test_prepare_rejects_missing_embedded_license_member(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            wheel = tmp_path / "dependency.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("dependency/__init__.py", b"")
+            wheel_bytes = wheel.read_bytes()
+            embedded_license = {
+                "id": "dependency-license",
+                "identity": "dependency==1.0:LICENSE.txt",
+                "kind": "license",
+                "source": wheel.as_uri(),
+                "size": len(wheel_bytes),
+                "sha256": sha256(wheel_bytes),
+                "license_paths": ["licenses/python/dependency.txt"],
+                "install": {
+                    "mode": "zip-member",
+                    "target": "licenses/python/dependency.txt",
+                    "member": "dependency-1.0.dist-info/LICENSE.txt",
+                },
+            }
+            lock = tmp_path / "supply-lock.json"
+            write_lock(lock, [embedded_license])
+
+            result = run_prepare(lock, tmp_path / "workspace", tmp_path / "candidate")
+
+            self.assertEqual(result.returncode, 5)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(
+                result.stderr.splitlines()[-1],
+                "ERROR ASSET_ERROR: supply dependency-license lacks ZIP member "
+                "dependency-1.0.dist-info/LICENSE.txt",
+            )
+
+    def test_prepare_rejects_duplicate_embedded_license_member(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            wheel = tmp_path / "dependency.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("dependency-1.0.dist-info/LICENSE.txt", b"first terms")
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", UserWarning)
+                    archive.writestr("dependency-1.0.dist-info/LICENSE.txt", b"second terms")
+            wheel_bytes = wheel.read_bytes()
+            embedded_license = {
+                "id": "dependency-license",
+                "identity": "dependency==1.0:LICENSE.txt",
+                "kind": "license",
+                "source": wheel.as_uri(),
+                "size": len(wheel_bytes),
+                "sha256": sha256(wheel_bytes),
+                "license_paths": ["licenses/python/dependency.txt"],
+                "install": {
+                    "mode": "zip-member",
+                    "target": "licenses/python/dependency.txt",
+                    "member": "dependency-1.0.dist-info/LICENSE.txt",
+                },
+            }
+            lock = tmp_path / "supply-lock.json"
+            write_lock(lock, [embedded_license])
+
+            result = run_prepare(lock, tmp_path / "workspace", tmp_path / "candidate")
+
+            self.assertEqual(result.returncode, 5)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(
+                result.stderr.splitlines()[-1],
+                "ERROR ASSET_ERROR: supply dependency-license repeats ZIP member "
+                "dependency-1.0.dist-info/LICENSE.txt",
+            )
+
+    def test_prepare_rejects_symlink_typed_embedded_license_member(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            tmp_path = Path(temporary_directory)
+            wheel = tmp_path / "dependency.whl"
+            member = "dependency-1.0.dist-info/LICENSE.txt"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                info = zipfile.ZipInfo(member)
+                info.create_system = 3
+                info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                archive.writestr(info, b"../upstream/LICENSE.txt")
+            wheel_bytes = wheel.read_bytes()
+            embedded_license = {
+                "id": "dependency-license",
+                "identity": "dependency==1.0:LICENSE.txt",
+                "kind": "license",
+                "source": wheel.as_uri(),
+                "size": len(wheel_bytes),
+                "sha256": sha256(wheel_bytes),
+                "license_paths": ["licenses/python/dependency.txt"],
+                "install": {
+                    "mode": "zip-member",
+                    "target": "licenses/python/dependency.txt",
+                    "member": member,
+                },
+            }
+            lock = tmp_path / "supply-lock.json"
+            write_lock(lock, [embedded_license])
+
+            result = run_prepare(lock, tmp_path / "workspace", tmp_path / "candidate")
+
+            self.assertEqual(result.returncode, 5)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(
+                result.stderr.splitlines()[-1],
+                "ERROR ASSET_ERROR: supply dependency-license ZIP member is not a regular file: "
+                + member,
+            )
 
     def test_prepare_seals_complete_manifest_and_license_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

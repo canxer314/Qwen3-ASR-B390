@@ -33,7 +33,7 @@ CPYTHON_ARTIFACT = (
 HOST_POLICY_SHA256 = "5065b8be227685d60128099e38b8f35c4213401aab3e22c68ae5518dde165aaa"
 DRIVER_POLICY_SHA256 = "e37c269ebf08c32b2ca0e9f615ed97a0959ca012ae56e499c805b67dfce15dd6"
 CANDIDATE_SOURCE_SPEC_SHA256 = (
-    "48505e8a19e91fabe2031512c6d264e655ed9c8b4bdadd4b9bb26e2bcd1bb8cb"
+    "2330acd32edc1997c99408439a9ee0d486ef60c3d5f3886affebab7cd7c36fe5"
 )
 ASR_MODEL_IDENTITY = "Qwen/Qwen3-ASR-0.6B@5eb144179a02acc5e5ba31e748d22b0cf3e303b0"
 ALIGNER_MODEL_IDENTITY = (
@@ -136,6 +136,7 @@ class Install:
     mode: str
     target: str
     strip_prefix: str | None
+    member: str | None
 
 
 @dataclass(frozen=True)
@@ -456,11 +457,15 @@ def _load_lock(path: Path) -> Lock:
         supply_id = _require_string(item.get("id"), f"supplies[{index}].id")
         install_value = _require_object(item.get("install"), f"supply {supply_id} install")
         _reject_unknown_keys(
-            install_value, {"mode", "target", "strip_prefix"}, f"supply {supply_id} install"
+            install_value,
+            {"mode", "target", "strip_prefix", "member"},
+            f"supply {supply_id} install",
         )
         mode = _require_string(install_value.get("mode"), f"supply {supply_id} install mode")
-        if mode not in ("file", "zip-tree", "wheel"):
-            raise AssetError(f"supply {supply_id} install mode must be file, zip-tree, or wheel")
+        if mode not in ("file", "zip-tree", "wheel", "zip-member"):
+            raise AssetError(
+                f"supply {supply_id} install mode must be file, zip-tree, wheel, or zip-member"
+            )
         target = _safe_relative_path(
             install_value.get("target"), f"supply {supply_id} install target"
         )
@@ -472,12 +477,18 @@ def _load_lock(path: Path) -> Lock:
             strip_prefix = _safe_relative_path(
                 strip_prefix_value, f"supply {supply_id} strip_prefix"
             )
+        member_value = install_value.get("member")
+        member = None
+        if mode == "zip-member":
+            member = _safe_relative_path(member_value, f"supply {supply_id} member")
+        elif member_value is not None:
+            raise AssetError(f"supply {supply_id} member requires zip-member install mode")
         if supply_id in seen_ids:
             raise AssetError(f"duplicate supply id {supply_id}")
-        if mode == "file" and target.casefold() in seen_targets:
+        if mode in ("file", "zip-member") and target.casefold() in seen_targets:
             raise AssetError(f"duplicate bundle target {target}")
         seen_ids.add(supply_id)
-        if mode == "file":
+        if mode in ("file", "zip-member"):
             seen_targets.add(target.casefold())
         size = item.get("size")
         if not isinstance(size, int) or isinstance(size, bool) or size < 0:
@@ -498,12 +509,19 @@ def _load_lock(path: Path) -> Lock:
                 size=size,
                 sha256=_require_sha256(item.get("sha256"), f"supply {supply_id} sha256"),
                 license_paths=license_paths,
-                install=Install(mode=mode, target=target, strip_prefix=strip_prefix),
+                install=Install(
+                    mode=mode,
+                    target=target,
+                    strip_prefix=strip_prefix,
+                    member=member,
+                ),
             )
         )
 
     file_targets = {
-        supply.install.target: supply for supply in supplies if supply.install.mode == "file"
+        supply.install.target: supply
+        for supply in supplies
+        if supply.install.mode in ("file", "zip-member")
     }
     for item in supplies:
         for license_path in item.license_paths:
@@ -528,7 +546,7 @@ def _load_lock(path: Path) -> Lock:
     supplies_by_target = {
         supply.install.target.casefold(): supply
         for supply in supplies
-        if supply.install.mode == "file"
+        if supply.install.mode in ("file", "zip-member")
     }
     source_spec_supply = supplies_by_target.get(source_spec_path.casefold())
     if source_spec_supply is None or source_spec_supply.kind != "source-spec":
@@ -768,6 +786,15 @@ def _archive_member_path(member: str, supply: Supply) -> str | None:
     return destination
 
 
+def _zip_member_is_regular(info: zipfile.ZipInfo) -> bool:
+    if info.is_dir():
+        return False
+    if info.create_system != 3:
+        return True
+    file_type = stat.S_IFMT(info.external_attr >> 16)
+    return file_type in (0, stat.S_IFREG)
+
+
 def _install_supply(
     supply: Supply, cached: Path, assembly: Path, occupied: set[str]
 ) -> list[DeliveredFile]:
@@ -781,20 +808,50 @@ def _install_supply(
             raise AssetError(f"supply {supply.supply_id} is not a valid ZIP archive: {error}") from error
         destinations = []
         archive_names: set[str] = set()
-        for info in archive.infolist():
-            if info.is_dir():
-                continue
-            destination = _archive_member_path(info.filename, supply)
-            if destination is None:
-                continue
-            folded = destination.casefold()
-            if folded in archive_names:
+        if supply.install.mode == "zip-member":
+            assert supply.install.member is not None
+            matching = [
+                info for info in archive.infolist() if info.filename == supply.install.member
+            ]
+            if not matching:
                 archive.close()
                 raise AssetError(
-                    f"supply {supply.supply_id} contains colliding Windows path {destination}"
+                    f"supply {supply.supply_id} lacks ZIP member {supply.install.member}"
                 )
-            archive_names.add(folded)
-            destinations.append((destination, info))
+            if len(matching) != 1:
+                archive.close()
+                raise AssetError(
+                    f"supply {supply.supply_id} repeats ZIP member {supply.install.member}"
+                )
+            info = matching[0]
+            if not _zip_member_is_regular(info):
+                archive.close()
+                raise AssetError(
+                    f"supply {supply.supply_id} ZIP member is not a regular file: "
+                    f"{supply.install.member}"
+                )
+            destinations.append((supply.install.target, info))
+        else:
+            for info in archive.infolist():
+                if info.is_dir():
+                    continue
+                if not _zip_member_is_regular(info):
+                    archive.close()
+                    raise AssetError(
+                        f"supply {supply.supply_id} contains non-regular ZIP member "
+                        f"{info.filename}"
+                    )
+                destination = _archive_member_path(info.filename, supply)
+                if destination is None:
+                    continue
+                folded = destination.casefold()
+                if folded in archive_names:
+                    archive.close()
+                    raise AssetError(
+                        f"supply {supply.supply_id} contains colliding Windows path {destination}"
+                    )
+                archive_names.add(folded)
+                destinations.append((destination, info))
         if not destinations:
             archive.close()
             raise AssetError(f"supply {supply.supply_id} archive installs no files")
@@ -1086,7 +1143,7 @@ def prepare(lock_path: Path, workspace: Path, output: Path) -> str:
         source_spec_supply = next(
             supply
             for supply in lock.supplies
-            if supply.install.mode == "file"
+            if supply.install.mode in ("file", "zip-member")
             and supply.install.target.casefold() == lock.source_spec_path.casefold()
         )
         cached_source_spec = _acquire(source_spec_supply, cache)

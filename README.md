@@ -94,6 +94,7 @@ Every supply requires a stable version/revision identity, immutable source URI, 
 
 - `file`: copy one verified artifact to one bundle-relative target.
 - `zip-tree`: safely expand an archive beneath one target, optionally using `strip_prefix`.
+- `zip-member`: extract one exact regular member from a verified ZIP/Wheel artifact to one target. This is intended for license/notice capture while retaining provenance to the complete source artifact; `member` is required and `strip_prefix` is forbidden.
 - `wheel`: install normal, `purelib`, and `platlib` files under the private site-packages target; install Wheel `.data/scripts` beneath `python/Scripts` and `.data/data` beneath `python`.
 
 All archive and bundle paths are checked with Windows semantics. Traversal, drive paths, reserved device names, trailing dots/spaces, case collisions, special files, and symbolic links fail closed.
@@ -125,4 +126,4 @@ It rejects symbolic links and Windows path collisions. It does not resolve revis
 
 [`supply/candidate-source-spec.json`](supply/candidate-source-spec.json) records exact artifacts already verified for the fixed Candidate. [`supply/model-artifacts.json`](supply/model-artifacts.json) records every model tree file and disposition at both pinned revisions. The source spec is deliberately schema 1 with `status: blocked`; it is not accepted by `prepare` as a supply lock.
 
-A formal Candidate must not be sealed until every listed blocker is resolved. In particular, the complete target-selected Windows wheel closure, PyAV/FFmpeg/x264/x265 provenance and notices, app-local VC runtime redistribution eligibility/material, and formal application entry/license must be committed as exact supplies. This prevents a partial source inventory from being mistaken for a Sealed bundle.
+A formal Candidate must not be sealed until every listed blocker is resolved. In particular, the complete target-selected Windows wheel license/native inventory, PyAV/FFmpeg/x264/x265 artifact-specific provenance and notices, redistribution eligibility for the two app-local VC runtime DLLs already present in the official CPython archive, controlled loader resolution for wheel-bundled native libraries, and a deterministically built formal application entry/project license must be committed as exact supplies. This prevents a partial source inventory from being mistaken for a Sealed bundle.

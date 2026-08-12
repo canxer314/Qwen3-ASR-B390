@@ -21,6 +21,35 @@ class CandidateSourceSpecTests(unittest.TestCase):
             self.assertRegex(artifact["sha256"], r"^[0-9a-f]{64}$")
             self.assertTrue(artifact["url"].startswith("https://"))
 
+    def test_source_spec_records_native_artifact_audit_blockers(self) -> None:
+        spec = json.loads((ROOT / "supply" / "candidate-source-spec.json").read_text(encoding="utf-8"))
+        artifacts = {artifact["identity"]: artifact for artifact in spec["verified_artifacts"]}
+
+        cpython = artifacts["CPython-3.12.10-embed-amd64"]
+        runtime_members = {member["path"]: member for member in cpython["app_local_runtime_members"]}
+        self.assertEqual(
+            runtime_members,
+            {
+                "vcruntime140.dll": {
+                    "path": "vcruntime140.dll",
+                    "size": 120400,
+                    "sha256": "052ad6a20d375957e82aa6a3c441ea548d89be0981516ca7eb306e063d5027f4",
+                    "file_version": "14.42.34438.0",
+                },
+                "vcruntime140_1.dll": {
+                    "path": "vcruntime140_1.dll",
+                    "size": 49776,
+                    "sha256": "6a99bc0128e0c7d6cbbf615fcc26909565e17d4ca3451b97f8987f9c6acbc6c8",
+                    "file_version": "14.42.34438.0",
+                },
+            },
+        )
+        pyav = artifacts["av==18.0.0"]
+        self.assertEqual(pyav["embedded_native_library_count"], 25)
+        self.assertEqual(pyav["third_party_provenance_status"], "incomplete")
+        blocker_ids = {blocker["id"] for blocker in spec["release_blockers"]}
+        self.assertIn("native-loader-closure", blocker_ids)
+
     def test_wheel_lock_selects_one_complete_artifact_per_package(self) -> None:
         path = ROOT / "supply" / "python-wheel-artifacts.json"
         content = path.read_bytes()
