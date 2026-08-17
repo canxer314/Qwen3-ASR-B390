@@ -1,0 +1,1 @@
+{"schema_version":"1","platform":{"architecture":"x86_64","operating_system":"Windows 11"},"device":{"device_id":"B080","vendor_id":"8086"},"requirements":{"qualified_driver_allowlist":"policies/qualified-drivers.json","unique_qualified_device":true,"xpu_probe_required":true}}

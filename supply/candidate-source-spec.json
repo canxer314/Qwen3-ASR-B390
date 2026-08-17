@@ -1,0 +1,160 @@
+{
+  "schema_version": "1",
+  "status": "ready",
+  "intended_use": "personal-local-research",
+  "target": {
+    "platform": "win_amd64",
+    "python_abi": "cp312",
+    "cpython_version": "3.12.10"
+  },
+  "policies": {
+    "host_qualification": "sha256:5065b8be227685d60128099e38b8f35c4213401aab3e22c68ae5518dde165aaa",
+    "qualified_driver_allowlist": "sha256:e37c269ebf08c32b2ca0e9f615ed97a0959ca012ae56e499c805b67dfce15dd6"
+  },
+  "fixed_models": {
+    "asr": "Qwen/Qwen3-ASR-0.6B@5eb144179a02acc5e5ba31e748d22b0cf3e303b0",
+    "aligner": "Qwen/Qwen3-ForcedAligner-0.6B@c7cbfc2048c462b0d63a45797104fc9db3ad62b7"
+  },
+  "requested_direct_pins": [
+    "torch==2.11.0+xpu",
+    "torchvision==0.26.0+xpu",
+    "torchaudio==2.11.0+xpu",
+    "qwen-asr==0.0.6",
+    "transformers==4.57.6",
+    "accelerate==1.12.0",
+    "av==18.0.0"
+  ],
+  "python_wheel_artifact_lock": {
+    "path": "supply/python-wheel-artifacts.json",
+    "identity": "sha256:7d52c4ed5c8630fb7567f9915e5845236c36cec9dcbf3388626b8b3e698cff94",
+    "package_count": 115
+  },
+  "python_wheel_member_inventory": {
+    "path": "supply/python-wheel-member-inventory.json",
+    "identity": "sha256:aa5046a280bb7ca87784b68cd0c026d1d2c7a6715432a7ac4e70a64aaa6cd74b",
+    "artifact_count": 115,
+    "native_member_count": 502,
+    "delivered_native_member_count": 501
+  },
+  "verified_artifacts": [
+    {
+      "identity": "CPython-3.12.10-embed-amd64",
+      "kind": "cpython-embed",
+      "filename": "python-3.12.10-embed-amd64.zip",
+      "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+      "size": 11133606,
+      "sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+      "app_local_runtime_members": [
+        {
+          "path": "vcruntime140.dll",
+          "size": 120400,
+          "sha256": "052ad6a20d375957e82aa6a3c441ea548d89be0981516ca7eb306e063d5027f4",
+          "file_version": "14.42.34438.0"
+        },
+        {
+          "path": "vcruntime140_1.dll",
+          "size": 49776,
+          "sha256": "6a99bc0128e0c7d6cbbf615fcc26909565e17d4ca3451b97f8987f9c6acbc6c8",
+          "file_version": "14.42.34438.0"
+        }
+      ]
+    },
+    {
+      "identity": "torch==2.11.0+xpu",
+      "kind": "python-wheel",
+      "filename": "torch-2.11.0+xpu-cp312-cp312-win_amd64.whl",
+      "url": "https://download-r2.pytorch.org/whl/xpu/torch-2.11.0%2Bxpu-cp312-cp312-win_amd64.whl",
+      "size": 724760669,
+      "sha256": "095a50ae7d13fc91cdd07ab893129e10eb5b09e3baff686e91dffe59bfeadaa6"
+    },
+    {
+      "identity": "torchvision==0.26.0+xpu",
+      "kind": "python-wheel",
+      "filename": "torchvision-0.26.0+xpu-cp312-cp312-win_amd64.whl",
+      "url": "https://download-r2.pytorch.org/whl/xpu/torchvision-0.26.0%2Bxpu-cp312-cp312-win_amd64.whl",
+      "size": 4255267,
+      "sha256": "03788e0e5a5b85a2f09d11f0263d579fcb0cf5623d8810149be0e37836c2738c"
+    },
+    {
+      "identity": "torchaudio==2.11.0+xpu",
+      "kind": "python-wheel",
+      "filename": "torchaudio-2.11.0+xpu-cp312-cp312-win_amd64.whl",
+      "url": "https://download-r2.pytorch.org/whl/xpu/torchaudio-2.11.0%2Bxpu-cp312-cp312-win_amd64.whl",
+      "size": 326400,
+      "sha256": "ac6ea14f0d1a9f0056eb24ca168e37f70b9787122a6aaaeac5e395db10fa13e8"
+    },
+    {
+      "identity": "triton-xpu==3.7.0",
+      "kind": "python-wheel",
+      "filename": "triton_xpu-3.7.0-cp312-cp312-win_amd64.whl",
+      "url": "https://download-r2.pytorch.org/whl/xpu/triton_xpu-3.7.0-cp312-cp312-win_amd64.whl",
+      "size": 359025752,
+      "sha256": "5ba3a31c6e1b259ad2d924e1b50f72a78c6ebd7eb4f364473bbf93e144734e80"
+    },
+    {
+      "identity": "qwen-asr==0.0.6",
+      "kind": "python-wheel",
+      "filename": "qwen_asr-0.0.6-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/01/12/d3027a7e4dc2eea0b12a4bf8414a7109f055004e1771666e01d8859d3ca0/qwen_asr-0.0.6-py3-none-any.whl",
+      "size": 141603,
+      "sha256": "b9c55a38413298f3a990a4475467399daec6e8f4172363053fc42e2166c2dfd3"
+    },
+    {
+      "identity": "av==18.0.0",
+      "kind": "python-wheel",
+      "filename": "av-18.0.0-cp311-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/11/85/0f121ff43dc5a70696676c98a8f1674e2fa787614c2abaacb15fa1a9bc99/av-18.0.0-cp311-abi3-win_amd64.whl",
+      "size": 27556236,
+      "sha256": "aaf4d354d2beaa6651e4f92e54409a578bde64f79c0beef9a30b388d06f7c629",
+      "embedded_native_library_count": 25,
+      "third_party_provenance_status": "inventory-recorded"
+    },
+    {
+      "identity": "Microsoft-Visual-Cpp-Redistributable-x64",
+      "kind": "native-runtime-installer",
+      "filename": "VC_redist.x64.exe",
+      "url": "https://download.visualstudio.microsoft.com/download/pr/9b0d1fa5-c16d-4ee8-97f0-c2734086ece8/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe",
+      "size": 25635768,
+      "sha256": "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b"
+    },
+    {
+      "identity": "Qwen/Qwen3-ASR-0.6B@5eb144179a02acc5e5ba31e748d22b0cf3e303b0:model.safetensors",
+      "kind": "model-file",
+      "filename": "model.safetensors",
+      "url": "https://huggingface.co/Qwen/Qwen3-ASR-0.6B/resolve/5eb144179a02acc5e5ba31e748d22b0cf3e303b0/model.safetensors",
+      "size": 1876091704,
+      "sha256": "79d6cbd4c98c7bbffe9db2edac07f56cd6637d0d5944b27f6c2b8353840323ea"
+    },
+    {
+      "identity": "Qwen/Qwen3-ForcedAligner-0.6B@c7cbfc2048c462b0d63a45797104fc9db3ad62b7:model.safetensors",
+      "kind": "model-file",
+      "filename": "model.safetensors",
+      "url": "https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B/resolve/c7cbfc2048c462b0d63a45797104fc9db3ad62b7/model.safetensors",
+      "size": 1835544544,
+      "sha256": "47831d0e82f96b20e9034dba01a075ee06436654719f6a68289e49f1b65ce0e7"
+    }
+  ],
+  "technical_closure": {
+    "python_wheel_license_material": "Every exact Wheel has delivered embedded license material or its root METADATA license declaration, retained with complete artifact provenance.",
+    "native_loader_closure": "All 502 native Wheel members are inventoried. torchvision/python312.dll is excluded exactly; the 501 delivered members remain under the private python directory and are hash-bound in the Runtime manifest.",
+    "application_entry": "app/qwen3-asr.py",
+    "python_entry": "python/python.exe",
+    "python_path_policy": "python312.zip and bundle-private python directory only; import site remains disabled",
+    "formal_supply_lock": "Deterministically generated from the reviewed inventories; prepare and independent verification remain mandatory before Candidate identity exists."
+  },
+  "technical_blockers": [],
+  "future_public_distribution_review": [
+    {
+      "id": "pyav-ffmpeg-license-provenance",
+      "reason": "Before distributing the bundle to third parties, review the exact PyAV wheel's FFmpeg, x264, x265, and other bundled-library terms, build configuration, and notice obligations. This does not block personal local research."
+    },
+    {
+      "id": "vc-runtime-redistribution-eligibility",
+      "reason": "Before distributing the bundle to third parties, review the Microsoft terms applicable to the unmodified app-local VC runtime DLLs already present in the official CPython artifact. This does not block personal local research."
+    },
+    {
+      "id": "project-delivery-license",
+      "reason": "Choose project distribution terms only before publishing or providing application bytes to third parties. No project license is required for personal local research."
+    }
+  ]
+}

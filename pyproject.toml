@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qwen3-asr-b390"
+version = "0.1.0"
+description = "Offline Qwen3-ASR preparation and runtime tooling for Intel Arc B390"
+requires-python = ">=3.12"
+
+[project.scripts]
+qwen3-asr-prepare = "qwen3_asr_b390.prepare:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+addopts = "--strict-config --strict-markers"
+testpaths = ["tests"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["qwen3_asr_b390"]
+mypy_path = "src"
